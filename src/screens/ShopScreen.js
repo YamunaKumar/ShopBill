@@ -1,0 +1,68 @@
+import React, { useCallback, useState } from 'react';
+import { ScrollView, Text, TouchableOpacity, Alert, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { db } from '../db';
+import { Btn, Card, Field, H, s, C } from '../ui';
+
+const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/;
+
+export default function ShopScreen({ onChanged }) {
+  const [shops, setShops] = useState([]);
+  const [f, setF] = useState(null);
+
+  const load = async () => {
+    const d = await db();
+    const all = await d.getAllAsync('SELECT * FROM shops ORDER BY id');
+    setShops(all);
+    setF(prev => (prev && all.find(x => x.id === prev.id)) || all.find(x => x.active) || all[0]);
+  };
+  useFocusEffect(useCallback(() => { load(); }, []));
+  const set = k => v => setF({ ...f, [k]: v });
+
+  const save = async () => {
+    const g = (f.gstin || '').toUpperCase().trim();
+    if (!f.name.trim()) return Alert.alert('Shop name is required');
+    if (g && !GSTIN.test(g)) return Alert.alert('Check the GST number', 'It should be 15 characters, like 33ABCDE1234F1Z5.');
+    const d = await db();
+    await d.runAsync('UPDATE shops SET name=?,address=?,phone=?,gstin=?,state_code=?,prefix=?,terms=? WHERE id=?',
+      [f.name.trim(), f.address, f.phone, g, f.state_code, f.prefix, f.terms, f.id]);
+    await load(); onChanged?.(); Alert.alert('Shop details saved');
+  };
+  const activate = async id => {
+    const d = await db();
+    await d.runAsync('UPDATE shops SET active=CASE WHEN id=? THEN 1 ELSE 0 END', [id]);
+    await load(); onChanged?.();
+  };
+  const add = async () => {
+    const d = await db();
+    const r = await d.runAsync("INSERT INTO shops(name,address,phone,gstin,state_code,prefix,terms,active) VALUES('New shop','','','','33','INV','',0)");
+    await load(); setF((await d.getFirstAsync('SELECT * FROM shops WHERE id=?', [r.lastInsertRowId])));
+  };
+
+  if (!f) return null;
+  return (
+    <ScrollView style={s.screen} keyboardShouldPersistTaps="handled">
+      <H>Shop profiles</H>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginBottom: 8 }}>
+        {shops.map(x => (
+          <TouchableOpacity key={x.id} onPress={() => setF(x)}
+            style={[s.chip, f.id === x.id && { borderColor: C.main, borderWidth: 2 }, { marginBottom: 8 }]}>
+            <Text style={{ color: C.ink }}>{x.name}{x.active ? '  (billing now)' : ''}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+      <Card>
+        <Field label="Shop name" value={f.name} onChangeText={set('name')} />
+        <Field label="Address" value={f.address} onChangeText={set('address')} multiline />
+        <Field label="Phone / email" value={f.phone} onChangeText={set('phone')} />
+        <Field label="GST number (GSTIN)" value={f.gstin} onChangeText={set('gstin')} autoCapitalize="characters" maxLength={15} />
+        <Field label="State code (first 2 digits of GSTIN)" value={f.state_code} onChangeText={set('state_code')} keyboardType="number-pad" maxLength={2} />
+        <Field label="Invoice prefix" value={f.prefix} onChangeText={set('prefix')} autoCapitalize="characters" />
+        <Field label="Terms printed on invoice" value={f.terms} onChangeText={set('terms')} multiline />
+        <Btn title="Save shop details" onPress={save} />
+        {!f.active && <Btn title="Use this shop for billing" kind="ghost" onPress={() => activate(f.id)} style={{ marginTop: 8 }} />}
+      </Card>
+      <Btn title="Add another shop profile" kind="ghost" onPress={add} style={{ marginBottom: 30 }} />
+    </ScrollView>
+  );
+}

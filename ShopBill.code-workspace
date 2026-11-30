@@ -1,0 +1,24 @@
+{
+  "folders": [{ "path": ".", "name": "ShopBill (React Native CLI)" }],
+  "settings": {
+    "editor.formatOnSave": true,
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.tabSize": 2,
+    "files.eol": "\n",
+    "files.exclude": { "**/node_modules": true, "android/build": true, "android/app/build": true, "android/.gradle": true },
+    "search.exclude": { "**/node_modules": true, "android/build": true, "android/app/build": true }
+  },
+  "extensions": {
+    "recommendations": ["esbenp.prettier-vscode", "dbaeumer.vscode-eslint", "msjsdiag.vscode-react-native", "vscjava.vscode-gradle"]
+  },
+  "tasks": {
+    "version": "2.0.0",
+    "tasks": [
+      { "label": "1. Install packages", "type": "shell", "command": "npm install", "problemMatcher": [] },
+      { "label": "2. Start Metro", "type": "shell", "command": "npm start", "isBackground": true, "problemMatcher": [] },
+      { "label": "3. Run on phone / emulator", "type": "shell", "command": "npm run android", "problemMatcher": [] },
+      { "label": "Build release APK", "type": "shell", "command": "npm run build:apk", "problemMatcher": [], "group": { "kind": "build", "isDefault": true } },
+      { "label": "Clean Android build", "type": "shell", "command": "npm run clean", "problemMatcher": [] }
+    ]
+  }
+}
