@@ -1,0 +1,73 @@
+# ShopBill: project summary and hand-off (for VS Code / Claude Code)
+
+Owner: Yamuna. A billing, stock and GST-invoice app for her own mobile phone shop (A4 printer, UPI QR payments, Tamil Nadu GST).
+Paste this file into the project root as `CLAUDE.md` so Claude in VS Code has full context.
+
+## 1. The three code bases
+
+| Folder / zip | What it is | Status |
+|---|---|---|
+| `ShopBillRN` (`ShopBill-ReactNative-CLI.zip`) | **Main app.** React Native 0.76.5 CLI, Android. Built and running on her phone ("working super good"), then extended. | Latest changes (menu, Home, purchase date, supplier invoices, GSTIN rules) are **not yet built or tested on a device**. Syntax and SQL checked only. |
+| `ShopBillDesktop` (`ShopBill-Desktop.zip`) | Windows desktop: Electron + Vite + React 19 + sql.js. No scanner or OCR, no sharing with the phone. | Tested in browser and Electron under Linux. `.exe` not built yet (must run `npm run dist` on Windows). **Does not yet have:** Phone/Accessories categories, storage field, purchase date, supplier invoices, menu/Home, mandatory GSTIN. |
+| `ShopBill.zip` | Old Expo prototype. | Obsolete. Ignore. |
+
+## 2. Original requirements
+- Editable shop details (name, address, contact, GSTIN). Multiple shops, switchable. Default billing shop = the one marked "Use this shop for billing", else the first shop added.
+- IMEI + serial per sold item as invoice lines. Inventory (stock added per shop, sold items drawn from it).
+- Discount field. Buyer name/address/mobile stored and retrievable. Repeat-buyer history.
+- Formal A4 GST tax invoice: print, or PDF shared on WhatsApp.
+
+## 3. Features in the React Native app (current)
+**Navigation:** bottom tabs removed. `Home` (master page: shop name/GSTIN, stock counts, today's sales and purchases, shortcuts) opens first; hamburger menu (top left) opens Home, New bill, Stock, Buyers, Invoices, Shop. Implemented as a bottom-tab navigator with the tab bar hidden (no new native deps). App starts on Shop if the active shop has no GSTIN.
+
+**Stock (`InventoryScreen`):**
+- Category switch **Phone | Accessories**. Phone: model name, brand, colour, **Memory (storage)** chips 32 GB to 1 TB, **RAM** chips, MRP, IMEI 1, IMEI 2, serial, label OCR scan, barcode scan buttons; qty fixed at 1. Accessories: scrollable sub-category chips (Headset default, Charger, Power bank, Mouse pad, Mouse); IMEI/serial/memory/RAM hidden; qty editable.
+- **Purchase date and time** field (default now, typed `YYYY-MM-DD HH:mm`, "Now" button). Stored in `inventory.purchase_date`.
+- Shop combo (new stock saved under selected shop), list shows shop name, category, purchase date. Filters: shop ("All shops"), in stock/sold/all, type (All/Phones/each accessory type). Search by name/brand/colour/RAM/storage/subcategory/shop/IMEI/serial with a barcode scan icon. Edit, Delete, Clear. Duplicate IMEI (IMEI 1 or 2) blocked.
+- OCR box-label scan (ML Kit, offline) fills brand, model, colour, RAM, MRP (`src/ocrParse.js`). Scanner has torch, tap-to-focus, "Close scanner" button.
+
+**Billing (`BillingScreen`):** shop combo, buyer by 10-digit mobile (repeat-buyer autofill), search/scan items, phone lines qty 1, accessory lines have -/+ qty limited to stock, editable price, discount % or Rs (spread proportionally across lines), payment mode (Cash/UPI/Card/Finance), IGST toggle. Blocks save if shop has no GSTIN or any line price is 0.
+
+**Invoices (`InvoicesScreen`):** switch **Customer invoices | Supplier invoices**.
+- Customer: list, Print, Share PDF (A4 GST invoice).
+- Supplier (`PurchaseScreen`): **purchase date is the main date**. Supplier identified by GSTIN (unique; known supplier autofills). Fields: supplier invoice no, optional IRN, optional printed total (must match computed total within Rs. 1). Lines: Phone (IMEI 1 = the "Batch" value on supplier invoices) or Accessory, HSN, GST %, rate incl. tax, optional selling price. CGST+SGST vs IGST decided by comparing first two digits of supplier and shop GSTIN. Duplicate (supplier, invoice no) and duplicate IMEI blocked. Saving inserts stock rows (cost = rate incl. tax, price = optional selling price or 0, purchase_date = invoice purchase date) plus `purchase_lines`.
+
+**Shop (`ShopScreen`):** GSTIN **mandatory, valid 15-char format, unique across shops**; state code auto-filled from GSTIN; "Use this shop for billing" requires a saved GSTIN.
+
+**Buyers (`CustomersScreen`):** buyer list with purchase history.
+
+## 4. Data model (SQLite via op-sqlite, `src/db.js`)
+- `shops(id,name,address,phone,gstin,state_code,prefix,terms,last_seq,active)`
+- `inventory(id,name,hsn,gst_rate,imei,imei2,serial,cost,price,qty,status,added_on,purchase_date,brand,color,mrp,ram,storage,category['phone'|'accessory'],subcategory,shop_id)`; unique partial indexes on imei, imei2. (An old unused `exp_date` column still exists.)
+- `customers(id,name,mobile UNIQUE,address,gstin)`; `invoices` (+ `shop_json`, `customer_json` snapshots); `invoice_lines`.
+- `suppliers(id,name,gstin UNIQUE,address,phone,state_code)`; `purchases(...,UNIQUE(supplier_id,invoice_no))`; `purchase_lines`.
+- Migration: `addCols()` adds missing columns on old databases; old stock backfilled to category 'phone', default shop, and `purchase_date=added_on`.
+- Invoice number: `PREFIX/FY/0001` per shop, FY April to March (e.g. `INV/26-27/0001`). Prefix uniqueness is enforced in the desktop app only.
+- GST: prices are GST-inclusive; bill discount spread proportionally; round to the rupee with a round-off line; amount in words (Indian system).
+
+## 5. Key files (React Native)
+`App.js` (navigator), `src/db.js` (schema, `createInvoice`, `createPurchase`), `src/invoice.js` (calc, HTML invoice, print/share), `src/ui.js` (Field, DateTimeField, Btn, Chip, Segmented, Dropdown, ScanIconButton, Card), `src/Menu.js`, `src/catalog.js` (RAM/storage/sub-category lists), `src/dt.js` (date helpers), `src/Scanner.js`, `src/OcrScanner.js`, `src/ocrParse.js`, `src/ShopPicker.js`, `src/useShop.js`, `src/screens/*`, `scripts/gradle.js`, `android/gradle.properties` (VisionCamera code scanner on, frame processors off).
+Libraries: op-sqlite, react-native-vision-camera 4.7.3, @react-native-ml-kit/text-recognition, react-native-print / html-to-pdf / share, react-navigation v6 (native + bottom-tabs), react-native-screens, safe-area-context. `.npmrc` has `legacy-peer-deps=true`.
+
+## 6. Build and run (Windows)
+- Keep the project in a **short path** (e.g. `E:\ShopBill`) to avoid long-path codegen errors; use `npm ci`/`npm install`.
+- Use `npm run build:apk` (cross-platform `scripts/gradle.js`, not `./gradlew`). Lint is disabled for release builds (`lint { checkReleaseBuilds false }`).
+- Desktop: `npm install`, `npm start`; `npm run dist` on Windows for the installer and portable `.exe`. Data at `%APPDATA%\ShopBill\shopbill.db`, PDFs in `Documents\ShopBill Invoices`, daily auto-backups (14 kept). Tests: `npm run test:db`, `node scripts/browser-test.cjs`.
+
+## 7. Past problems already solved (do not repeat)
+`./gradlew` not recognised on Windows; react-native-screens codegen ENOENT from a long or incomplete node_modules path; lintVitalReportRelease "No variants exist"; npm ERESOLVE (legacy-peer-deps); OCR not working because the camera was deactivated on capture; OCR brand wrongly taken from "Manufactured by ..." lines; invalid `inset` style.
+
+## 8. Sample supplier invoice (analysed)
+Amar Communications Oppo (GSTIN 33BYFPN4517H1ZI) to Sree Velan Mobiles (33BZOPB2536E2ZP), invoice ACO/2349/26-27 dated 20-Nov-26, e-invoice with IRN. One line: OPPO F35 5G 6/128GB Wave Blue, HSN 85171300, qty 1, Rs. 37,499 incl. tax (taxable 31,778.81, CGST 9% 2,860.09, SGST 9% 2,860.09, round off 0.01). "Batch" 869862081222351 = IMEI 1. This is the model for the supplier invoice screen.
+
+## 9. Open items and decisions to confirm
+1. **Build and test the latest phone-app changes on a device** (nothing from the menu/Home/supplier-invoice/purchase-date round has run on Android yet).
+2. Purchase price is saved **including tax**; ask whether it should be ex-tax (input tax credit).
+3. Supplier PDF import (auto-fill from text PDF) offered, not built. Better suited to the desktop app.
+4. Desktop app needs the same changes: categories, storage, purchase date, supplier invoices, Home/menu, mandatory unique GSTIN.
+5. Billing currently searches all stock in the phone app; the desktop app only offers the selected shop's stock. Decide which is wanted.
+6. Unanswered: what "after clicking Close scanner, scanning should start" means; date picker instead of typed date/time; supplier invoice view/edit/delete after saving (currently view only); editing/deleting stock created from a supplier invoice does not update the purchase record.
+7. Possible polish: one-time prompt for existing shops with duplicate or missing GSTIN, purchase return, payments to suppliers.
+
+## 10. Style notes for working with Yamuna
+Plain-language replies; she wants a **flowchart first** for new features, then the code, changes made in the existing project (not a new one), delivered as a zip she can drop into VS Code. Shop uses A4 printer. Windows PC.
