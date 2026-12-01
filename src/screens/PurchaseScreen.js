@@ -1,10 +1,11 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { ScrollView, Text, TextInput, TouchableOpacity, View, Alert } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
-import { db, addProduct, createPurchase, findProductByEan, findManufacturer, hsnForType } from '../db';
+import { db, addFee, addProduct, allCategories, createPurchase, findProductByEan, findManufacturer, hsnForType, saveCategory } from '../db';
 import { fmtInput, fmtShow, parseInput } from '../dt';
 import { money } from '../invoice';
-import { CATEGORIES, DEFAULT_SUB, RAM_OPTIONS, STORAGE_OPTIONS, SUBCATS, catLabel, isUnit, itemTypeOf, validEan } from '../catalog';
+import { CATEGORIES, DEFAULT_SUB, NEW_ITEM_CATEGORIES, OTHER, OTHER_SUBS, RAM_OPTIONS, STORAGE_OPTIONS, SUBCATS, catLabel, isUnit, itemTypeOf, validEan } from '../catalog';
+import CategoryPopup from '../CategoryPopup';
 import Scanner from '../Scanner';
 import ShopPicker from '../ShopPicker';
 import { pickPdf, readInvoiceRows, parseInvoiceRows } from '../pdfImport';
@@ -13,7 +14,7 @@ import { Btn, Card, Chip, DateTimeField, Field, H, Segmented, s, C } from '../ui
 
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/;
 const blankLine = { ean: '', category: 'phone', subcategory: DEFAULT_SUB, name: '', brand: '', color: '', storage: '', ram: '', imei: '', imei2: '', serial: '',
-  hsn: '85171300', gst_rate: '18', rate: '', disc: '', price: '', qty: '1' };
+  hsn: '85171300', gst_rate: '18', rate: '', disc: '', price: '', mrp: '', qty: '1' };
 const blankHead = { supplierName: '', gstin: '', address: '', phone: '', invoiceNo: '', irn: '', total: '' };
 
 // Supplier (purchase) invoices. The purchase date is the main date of the invoice and becomes the purchase date of every stock item.
@@ -40,6 +41,8 @@ export default function PurchaseScreen() {
   const [knownSup, setKnownSup] = useState(null); // the invoice's supplier is already saved: shown read-only
   const [newProds, setNewProds] = useState([]); // invoice items not in the Products list: details to add here
   const [savingProds, setSavingProds] = useState(false);
+  const [customCats, setCustomCats] = useState([]); // categories the shop added (Smart Watch...)
+  const [catFor, setCatFor] = useState(null); // index of the new item whose category popup is open
   const lastRows = useRef(null); // what was read from the PDF, to read it again after products are added
   const hsnFix = useRef({}); // HSNs corrected in "Add product details": { lineKey: hsn }
 
@@ -48,6 +51,7 @@ export default function PurchaseScreen() {
     setList(await d.getAllAsync(
       `SELECT p.*, s.name AS sname, s.gstin AS sgstin, sh.name AS shop_name FROM purchases p
        LEFT JOIN suppliers s ON s.id=p.supplier_id LEFT JOIN shops sh ON sh.id=p.shop_id ORDER BY p.purchase_date DESC, p.id DESC LIMIT 200`));
+    setCustomCats(await allCategories());
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
@@ -64,6 +68,9 @@ export default function PurchaseScreen() {
 
   const setHead = k => v => setH(x => ({ ...x, [k]: v }));
   const setL = k => v => setLn(x => ({ ...x, [k]: v }));
+  // the selling price starts as the purchase rate (incl. GST) and follows it until it is typed
+  const setLRate = v => setLn(x => ({ ...x, rate: v, price: x.priceTyped ? x.price : v }));
+  const setLPrice = v => setLn(x => ({ ...x, price: v, priceTyped: true }));
   const isPhone = ln.category === 'phone';
   const isTv = ln.category === 'tv';
   const oneEach = isUnit(ln.category); // phones and TVs: qty 1, one per IMEI / serial number
@@ -104,7 +111,8 @@ export default function PurchaseScreen() {
   const pushLine = () => {
     const rate = Number(ln.rate), qty = oneEach ? 1 : parseInt(ln.qty, 10), i1 = ln.imei.trim(), i2 = ln.imei2.trim();
     setRows(r => [...r, { ...ln, name: ln.name.trim(), rate, qty, imei: i1, imei2: i2, serial: ln.serial.trim(),
-      subcategory: ln.category === 'accessory' ? ln.subcategory : null, gst_rate: Number(ln.gst_rate) || 0, price: Number(ln.price) || 0, disc: Number(ln.disc) || 0 }]);
+      subcategory: ln.category === 'accessory' ? ln.subcategory : null, gst_rate: Number(ln.gst_rate) || 0, price: String(Number(ln.price) || rate),
+      priceTyped: true, mrp: ln.mrp || '', disc: Number(ln.disc) || 0 }]);
     setLn({ ...blankLine, category: ln.category, subcategory: ln.subcategory, hsn: ln.hsn, gst_rate: ln.gst_rate });
     setEanMsg(''); setFound(null);
   };
@@ -188,8 +196,10 @@ export default function PurchaseScreen() {
     setInvBuyer({ name: r.buyerName, gstin: r.buyerGstin, address: r.buyerAddress });
     setImportInfo([chargeNote, filled.length ? `Barcode added to your Products list from this invoice: ${filled.join('; ')}.` : ''].filter(Boolean).join('\n'));
     // amounts rounded to paise for editing; the total check allows Rs. 1
-    setRows(r.lines.map(l => ({ ...l, rate: String(Math.round(l.rate * 100) / 100), price: l.price ? String(l.price) : '' })));
-    setNewProds(r.unknown.map(u => ({ ...u, hsnIn: u.hsn, brand: u.brand || '', subcategory: u.subcategory || DEFAULT_SUB })));
+    // the selling price starts as the purchase rate (incl. GST); it follows the rate until it is typed
+    setRows(r.lines.map(l => { const rate = String(Math.round(l.rate * 100) / 100); return { ...l, rate, price: l.price ? String(l.price) : rate, mrp: '' }; }));
+    setNewProds(r.unknown.map(u => ({ ...u, hsnIn: u.hsn, brand: u.brand || '', subcategory: u.subcategory || DEFAULT_SUB,
+      otherSub: '', feeName: u.model || '', custom: null, invoiceModel: u.model })));
     setPdate(fmtInput(when));
     setImportNote(problems);
     setImported(true);
@@ -217,28 +227,58 @@ export default function PurchaseScreen() {
   const saveNewProducts = async () => {
     if (savingProds) return;
     for (const p of newProds) {
-      if (!/^\d{4,8}$/.test((p.hsn || '').trim())) return Alert.alert('Check the HSN', `${p.model}: the HSN should be 4 to 8 digits.`);
-      if (!p.brand.trim()) return Alert.alert('Enter the brand', `${p.model}: enter the brand name.`);
-      if (!p.category) return Alert.alert('Choose the category', `${p.model}: choose Phone, TV or Accessories.`);
+      const what = p.invoiceModel || 'Item';
+      if (!(p.category === OTHER && p.otherSub === 'Fee') && !(p.model || '').trim()) return Alert.alert('Enter the model name', what);
+      if (p.category === OTHER) {
+        if (!p.otherSub) return Alert.alert('Fee or Product?', `${what}: choose Fee or Product under Other.`);
+        if (p.otherSub === 'Fee') { if (!p.feeName.trim()) return Alert.alert('Enter the fee name', what); continue; }
+        if (!p.custom) return Alert.alert('Choose the category', `${what}: tap "Choose category" and pick Mobile, Accessories, TV or New.`);
+        continue; // the popup checked brand and HSN
+      }
+      if (!/^\d{4,8}$/.test((p.hsn || '').trim())) return Alert.alert('Check the HSN', `${what}: the HSN should be 4 to 8 digits.`);
+      if (!p.brand.trim()) return Alert.alert('Enter the brand', `${what}: enter the brand name.`);
     }
     setSavingProds(true);
     try {
       for (const p of newProds) {
-        const hsn = p.hsn.trim();
+        if (p.category === OTHER && p.otherSub === 'Fee') {
+          // remembered by the HSN and text printed on the invoice: from now on a service charge, never stock
+          await addFee({ name: p.feeName, hsn: p.hsnIn || '', match: p.match });
+          continue;
+        }
+        const c = p.category === OTHER ? p.custom : null;
+        const hsn = c ? c.hsn : p.hsn.trim();
         if (hsn !== p.hsnIn) hsnFix.current[p.key] = hsn; // the invoice line uses the corrected HSN too
-        await addProduct({ hsn, ean: p.ean, article_no: p.article_no, model: p.model, brand: p.brand.trim(), category: p.category,
-          subcategory: p.category === 'accessory' ? p.subcategory : null, gst_rate: p.gst_rate });
+        const category = c ? await saveCategory(c.name, c.extra.map(e => e.k)) : p.category;
+        await addProduct({ hsn, ean: p.ean, article_no: p.article_no, model: p.model.trim(), invoice_name: p.invoiceModel, brand: c ? c.brand : p.brand.trim(), category,
+          subcategory: category === 'accessory' ? p.subcategory : null, gst_rate: c ? c.gst_rate : p.gst_rate,
+          color: c ? c.color : null, extra: c ? Object.fromEntries(c.extra.filter(e => e.v).map(e => [e.k, e.v])) : null });
       }
+      setCustomCats(await allCategories());
       if (lastRows.current) await applyImport(lastRows.current);
-      Alert.alert('Product(s) added', 'The invoice was read again with the new product details. Check the items, then tap Save supplier invoice.');
+      Alert.alert('Saved', 'The invoice was read again with these details. Check the items, then tap Save supplier invoice.');
     } catch (e) {
       Alert.alert('Could not add the product', String(e.message));
     } finally { setSavingProds(false); }
   };
+  // the category popup (Other > Product): Mobile / Accessories / TV become that category; a saved or new category stays
+  // under Other with its details
+  const onCategory = res => {
+    const i = catFor;
+    setCatFor(null);
+    setNewProds(x => x.map((p, j) => (j !== i ? p : res.category ? { ...p, category: res.category, custom: null } : { ...p, custom: res.custom })));
+  };
   // edit an imported item's amount (rate incl. GST) or selling price before saving
-  const setRow = (i, k) => v => setRows(x => x.map((r, j) => (j === i ? { ...r, [k]: k === 'qty' ? v.replace(/\D/g, '') : v.replace(/[^\d.]/g, '') } : r)));
+  const setRowName = i => v => setRows(x => x.map((r, j) => (j === i ? { ...r, name: v } : r)));
+  // the selling price follows the amount until it is typed
+  const setRow = (i, k) => v => setRows(x => x.map((r, j) => {
+    if (j !== i) return r;
+    const val = k === 'qty' ? v.replace(/\D/g, '') : v.replace(/[^\d.]/g, '');
+    if (k === 'rate') return { ...r, rate: val, price: r.priceTyped ? r.price : val };
+    return { ...r, [k]: val, ...(k === 'price' ? { priceTyped: true } : {}) };
+  }));
   // accessories without a serial number are one stock item with a quantity, which can be changed here
-  const qtyEditable = r => r.category === 'accessory' && !r.serial;
+  const qtyEditable = r => !isUnit(r.category) && !r.serial;
 
   const save = async () => {
     if (saving) return;
@@ -250,7 +290,9 @@ export default function PurchaseScreen() {
     if (!GSTIN.test(h.gstin)) return Alert.alert('Check the supplier GST number', 'It should be 15 characters, like 33ABCDE1234F1Z5.');
     if (!h.invoiceNo.trim()) return Alert.alert('Enter the supplier invoice number');
     if (!rows.length) return Alert.alert('Add at least one item');
-    if (newProds.length) return Alert.alert('Add the product details first', `${newProds.length} item(s) on this invoice are not in your Products list. Fill in "Add product details" and tap Save products.`);
+    if (newProds.length) return Alert.alert('Add the product details first', `${newProds.length} item(s) on this invoice are not in your Products list. Fill in "Add product details" and tap Save.`);
+    const noName = rows.find(r => !(r.name || '').trim());
+    if (noName) return Alert.alert('Enter the model name', 'An item on this invoice has no name.');
     const noQty = rows.find(r => !(parseInt(r.qty, 10) >= 1));
     if (noQty) return Alert.alert('Check the quantity', `${noQty.name}: the quantity must be 1 or more.`);
     const bad = rows.find(r => !(Number(r.rate) > 0));
@@ -258,7 +300,9 @@ export default function PurchaseScreen() {
     if (imported && invBuyer && invBuyer.gstin && shop.gstin !== invBuyer.gstin) {
       return Alert.alert('Check the shop', `The invoice is addressed to GSTIN ${invBuyer.gstin}, but the shop chosen above has ${shop.gstin}.`);
     }
-    const lines = rows.map(r => ({ ...r, qty: parseInt(r.qty, 10), rate: Number(r.rate) || 0, price: Number(r.price) || 0, disc: Number(r.disc) || 0 }));
+    // selling price left empty: the purchase rate
+    const lines = rows.map(r => ({ ...r, qty: parseInt(r.qty, 10), rate: Number(r.rate) || 0, price: Number(r.price) || Number(r.rate) || 0,
+      mrp: Number(r.mrp) || 0, disc: Number(r.disc) || 0 }));
     setSaving(true);
     try {
       await createPurchase({
@@ -266,7 +310,7 @@ export default function PurchaseScreen() {
         invoiceNo: h.invoiceNo.trim(), irn: h.irn.trim(), purchaseDate: iso, invoiceTotal: Number(h.total) || 0, lines,
       });
       reset(); await load();
-      Alert.alert('Supplier invoice saved', 'The items were added to stock. Set their selling prices in the Stock menu if you left them blank.');
+      Alert.alert('Supplier invoice saved', 'The items were added to stock. Their selling prices can be changed in the Stock menu.');
     } catch (e) { Alert.alert('Could not save', String(e.message)); }
     finally { setSaving(false); }
   };
@@ -372,35 +416,71 @@ export default function PurchaseScreen() {
           <H>Add product details</H>
           <Card style={{ backgroundColor: '#FFF4D6', borderColor: '#E8C66A' }}>
             <Text style={[s.mute, { marginBottom: 8 }]}>
-              These items are not in your Products list. Give each one its HSN, brand and category, then tap Save products.
+              These items are not in your Products list. Give each one its HSN, brand and category (Other: a Fee, or a Product
+              of another category), then tap Save.
               The invoice is then read again with these details.
             </Text>
             {newProds.map((p, i) => (
               <View key={p.key} style={{ paddingTop: i ? 10 : 0, marginTop: i ? 10 : 0, borderTopWidth: i ? 1 : 0, borderColor: C.line }}>
-                <Text style={{ fontWeight: '700', color: C.ink }}>{p.model || 'Item'}</Text>
+                <Text style={{ fontWeight: '700', color: C.ink }}>{p.invoiceModel || 'Item'}</Text>
                 <Text style={[s.mute, { marginBottom: 6 }]}>
                   {[p.ean && `EAN ${p.ean}`, p.article_no && `Article No. ${p.article_no}`].filter(Boolean).join(' · ') || 'No barcode on the invoice'}
                 </Text>
-                <View style={s.row}>
-                  <Field style={{ flex: 1, marginRight: 8 }} label={p.hsnIn ? 'HSN' : 'HSN (not on the invoice: type it)'} value={p.hsn}
-                    onChangeText={v => setNP(i, 'hsn')(v.replace(/\D/g, '').slice(0, 8))} keyboardType="number-pad" />
-                  <Field style={{ flex: 1 }} label="Brand name" value={p.brand} onChangeText={setNP(i, 'brand')} />
-                </View>
+                {!(p.category === OTHER && p.otherSub === 'Fee') && (
+                  <Field label="Model name (as saved in Products)" value={p.model} onChangeText={setNP(i, 'model')} />
+                )}
                 <Text style={s.label}>Category</Text>
-                <Segmented value={p.category} options={CATEGORIES} onSelect={setNP(i, 'category')} />
-                {p.category === 'accessory' && (
+                <Segmented value={p.category} options={NEW_ITEM_CATEGORIES} onSelect={setNP(i, 'category')} />
+                {p.category === OTHER ? (
                   <View>
                     <Text style={s.label}>Sub category</Text>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 6 }}>
-                      {SUBCATS.map(x => <Chip key={x} title={x} on={p.subcategory === x} onPress={() => setNP(i, 'subcategory')(x)} />)}
-                    </ScrollView>
+                    <View style={[s.row, { marginBottom: 6 }]}>
+                      {OTHER_SUBS.map(x => <Chip key={x} title={x} on={p.otherSub === x} onPress={() => setNP(i, 'otherSub')(x)} />)}
+                    </View>
+                    {p.otherSub === 'Fee' && (
+                      <View>
+                        <Field label="Fee name" value={p.feeName} onChangeText={setNP(i, 'feeName')} placeholder="e.g. Delivery fee" />
+                        <Text style={s.mute}>
+                          HSN / SAC {p.hsnIn || '(none on the invoice)'} · Rs. {money(p.amount || 0)}. Not added to stock. Invoices with this line
+                          show it as a service charge from now on.
+                        </Text>
+                      </View>
+                    )}
+                    {p.otherSub === 'Product' && (
+                      <View>
+                        {!!p.custom && (
+                          <Text style={[s.mute, { marginBottom: 6 }]}>
+                            {[p.custom.name, p.custom.brand, p.custom.color, `HSN ${p.custom.hsn}`, `GST ${p.custom.gst_rate}%`,
+                              ...p.custom.extra.filter(e => e.v).map(e => `${e.k}: ${e.v}`)].filter(Boolean).join(' · ')}
+                          </Text>
+                        )}
+                        <Btn title={p.custom ? 'Change category \u25BE' : 'Choose category \u25BE'} kind="ghost" onPress={() => setCatFor(i)} />
+                      </View>
+                    )}
+                  </View>
+                ) : (
+                  <View>
+                    <View style={s.row}>
+                      <Field style={{ flex: 1, marginRight: 8 }} label={p.hsnIn ? 'HSN' : 'HSN (not on the invoice: type it)'} value={p.hsn}
+                        onChangeText={v => setNP(i, 'hsn')(v.replace(/\D/g, '').slice(0, 8))} keyboardType="number-pad" />
+                      <Field style={{ flex: 1 }} label="Brand name" value={p.brand} onChangeText={setNP(i, 'brand')} />
+                    </View>
+                    {p.category === 'accessory' && (
+                      <View>
+                        <Text style={s.label}>Sub category</Text>
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 6 }}>
+                          {SUBCATS.map(x => <Chip key={x} title={x} on={p.subcategory === x} onPress={() => setNP(i, 'subcategory')(x)} />)}
+                        </ScrollView>
+                      </View>
+                    )}
                   </View>
                 )}
               </View>
             ))}
-            <Btn title={savingProds ? 'Saving...' : `Save product${newProds.length > 1 ? 's' : ''} and read the invoice again`}
+            <Btn title={savingProds ? 'Saving...' : 'Save and read the invoice again'}
               onPress={saveNewProducts} disabled={savingProds} style={{ marginTop: 10 }} />
           </Card>
+          <CategoryPopup item={catFor === null ? null : newProds[catFor]} customCats={customCats} onDone={onCategory} onClose={() => setCatFor(null)} />
         </View>
       )}
 
@@ -458,15 +538,17 @@ export default function PurchaseScreen() {
             : <Field style={{ flex: 1 }} label="Qty" value={ln.qty} onChangeText={v => setL('qty')(v.replace(/\D/g, ''))} keyboardType="number-pad" />}
         </View>
         <View style={s.row}>
-          <Field style={{ flex: 1, marginRight: 8 }} label="Rate incl. tax (per item)" value={ln.rate} onChangeText={setL('rate')} keyboardType="decimal-pad" />
-          <Field style={{ flex: 1 }} label="Selling price (optional)" value={ln.price} onChangeText={setL('price')} keyboardType="decimal-pad" />
+          <Field style={{ flex: 1, marginRight: 8 }} label="Rate incl. tax (per item)" value={ln.rate} onChangeText={setLRate} keyboardType="decimal-pad" />
+          <Field style={{ flex: 1, marginRight: 8 }} label="Selling price" value={ln.price} onChangeText={setLPrice} keyboardType="decimal-pad" />
+          <Field style={{ flex: 1 }} label="MRP" value={ln.mrp} onChangeText={setL('mrp')} keyboardType="decimal-pad" />
         </View>
         <Field label="Discount on this item (Rs, optional)" value={ln.disc} onChangeText={setL('disc')} keyboardType="decimal-pad" />
         <Btn title="Add item to invoice" onPress={addLine} />
         </>)}
         {rows.map((r, i) => (
           <View key={i} style={{ marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderColor: C.line }}>
-            <Text style={{ color: C.ink, fontWeight: '600' }}>{r.name}</Text>
+            {/* the name the stock item gets: can be changed before saving */}
+            <TextInput style={[s.input, { fontWeight: '600', marginBottom: 4 }]} value={r.name} onChangeText={setRowName(i)} />
             <Text style={[s.mute, { color: C.main }]}>{catLabel(r.category, r.subcategory)}{r.brand ? ` · ${r.brand}` : ''}{r.known === false ? ' · not in Products yet' : ''}</Text>
             <Text style={s.mute}>{[r.ean && `EAN ${r.ean}`, r.storage, r.ram && `RAM ${r.ram}`, r.color].filter(Boolean).join(' · ')}{r.imei ? ` IMEI ${r.imei}${r.imei2 ? ` / ${r.imei2}` : ''}` : ''}{r.serial ? ` S/N ${r.serial}` : ''}</Text>
             {/* amount (rate incl. GST) and selling price can be changed before saving */}
@@ -478,12 +560,16 @@ export default function PurchaseScreen() {
                 </View>
               )}
               <View style={{ flex: 1, marginRight: 8 }}>
-                <Text style={s.label}>Amount incl. GST (each)</Text>
+                <Text style={s.label}>Amount incl. GST</Text>
                 <TextInput style={s.input} value={String(r.rate ?? '')} onChangeText={setRow(i, 'rate')} keyboardType="decimal-pad" />
               </View>
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <Text style={s.label}>Selling price</Text>
+                <TextInput style={s.input} value={String(r.price ?? '')} onChangeText={setRow(i, 'price')} keyboardType="decimal-pad" />
+              </View>
               <View style={{ flex: 1 }}>
-                <Text style={s.label}>Selling price (optional)</Text>
-                <TextInput style={s.input} value={String(r.price || '')} onChangeText={setRow(i, 'price')} keyboardType="decimal-pad" />
+                <Text style={s.label}>MRP</Text>
+                <TextInput style={s.input} value={String(r.mrp ?? '')} onChangeText={setRow(i, 'mrp')} keyboardType="decimal-pad" />
               </View>
             </View>
             <View style={s.row}>

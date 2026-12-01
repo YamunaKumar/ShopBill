@@ -22,6 +22,8 @@ export default function ProductDetailScreen({ route, navigation }) {
   const [items, setItems] = useState([]);
   const [e, setE] = useState(null); // the details being edited, or null when only viewing
   const [saving, setSaving] = useState(false);
+  // extra details of a product of a shop-added category (e.g. Smart Watch: Strap, Display), stored as JSON
+  const extraOf = x => { try { return x && x.extra ? JSON.parse(x.extra) : {}; } catch { return {}; } };
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -64,12 +66,14 @@ export default function ProductDetailScreen({ route, navigation }) {
     const gst = Number(e.gst_rate) || 0;
     const ram = phone ? (e.ram || '').trim() || null : null, storage = phone ? (e.storage || '').trim() || null : null;
     const color = (e.color || '').trim() || null;
+    const extraObj = Object.fromEntries(Object.entries(e.extraObj || {}).map(([k, v]) => [k, (v || '').trim()]).filter(([, v]) => v));
+    const extra = Object.keys(extraObj).length ? JSON.stringify(extraObj) : null;
     setSaving(true);
     try {
       await d.withTransactionAsync(async () => {
         await d.runAsync(
-          'UPDATE products SET model=?,brand=?,manufacturer=?,category=?,subcategory=?,hsn=?,gst_rate=?,ean=?,article_no=?,ram=?,storage=?,color=? WHERE id=?',
-          [model, brand || null, mfr, cat, sub, hsn, gst, ean || null, art || null, ram, storage, color, id]);
+          'UPDATE products SET model=?,brand=?,manufacturer=?,category=?,subcategory=?,hsn=?,gst_rate=?,ean=?,article_no=?,ram=?,storage=?,color=?,extra=? WHERE id=?',
+          [model, brand || null, mfr, cat, sub, hsn, gst, ean || null, art || null, ram, storage, color, extra, id]);
         // the product's stock items follow: description on every item, HSN and GST % on unsold items
         // (invoices already made keep their own copy, so they do not change)
         await d.runAsync('UPDATE inventory SET name=?,brand=?,category=?,subcategory=?,ram=?,storage=?,color=? WHERE product_id=?',
@@ -86,6 +90,8 @@ export default function ProductDetailScreen({ route, navigation }) {
 
   if (!p) return <View style={s.screen}><Text style={s.mute}>Loading...</Text></View>;
   const inStock = items.filter(i => i.status === 'in_stock').reduce((n, i) => n + (i.qty || 0), 0);
+  // a shop-added category (Smart Watch...) stays a choice beside Phone, TV and Accessories
+  const own = p.category && !CATEGORIES.some(c => c.id === p.category) ? [{ id: p.category, label: p.category }] : [];
 
   return (
     <ScrollView style={s.screen} keyboardShouldPersistTaps="handled">
@@ -104,9 +110,10 @@ export default function ProductDetailScreen({ route, navigation }) {
             {p.category === 'phone' && <Row k="RAM" v={p.ram} />}
             {p.category === 'phone' && <Row k="Storage" v={p.storage} />}
             <Row k="Colour" v={p.color} />
+            {Object.entries(extraOf(p)).map(([k, v]) => <Row key={k} k={k} v={v} />)}
             <Row k="In stock" v={`${inStock} unit(s)`} />
             <Row k="Added on" v={p.created_on ? fmtShow(p.created_on) : ''} />
-            <Btn title="Edit" onPress={() => setE({ ...p, gst_rate: String(p.gst_rate ?? ''), subcategory: p.subcategory || DEFAULT_SUB })} style={{ marginTop: 12 }} />
+            <Btn title="Edit" onPress={() => setE({ ...p, gst_rate: String(p.gst_rate ?? ''), subcategory: p.subcategory || DEFAULT_SUB, extraObj: extraOf(p) })} style={{ marginTop: 12 }} />
           </Card>
         </View>
       ) : (
@@ -119,7 +126,7 @@ export default function ProductDetailScreen({ route, navigation }) {
             <Field label="Brand" value={e.brand || ''} onChangeText={setBrand} />
             <Field label="Manufacturer" value={e.manufacturer || ''} onChangeText={setMfr} placeholder="e.g. Motorola Mobility (Lenovo)" />
             <Text style={s.label}>Category</Text>
-            <Segmented value={e.category || 'phone'} options={CATEGORIES} onSelect={set('category')} />
+            <Segmented value={e.category || 'phone'} options={[...CATEGORIES, ...own]} onSelect={set('category')} />
             {e.category === 'accessory' && (
               <View>
                 <Text style={s.label}>Sub category</Text>
@@ -141,6 +148,9 @@ export default function ProductDetailScreen({ route, navigation }) {
               {e.category === 'phone' && <Field style={{ flex: 1, marginRight: 8 }} label="Storage" value={e.storage || ''} onChangeText={set('storage')} />}
               <Field style={{ flex: 1 }} label="Colour" value={e.color || ''} onChangeText={set('color')} />
             </View>
+            {Object.keys(e.extraObj || {}).map(k => (
+              <Field key={k} label={k} value={e.extraObj[k] || ''} onChangeText={v => setE(x => ({ ...x, extraObj: { ...x.extraObj, [k]: v } }))} />
+            ))}
             <View style={s.row}>
               <Btn title={saving ? 'Saving...' : 'Save'} onPress={save} disabled={saving} style={{ flex: 2, marginRight: 8 }} />
               <Btn title="Cancel" kind="ghost" onPress={() => setE(null)} style={{ flex: 1 }} />

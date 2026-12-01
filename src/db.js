@@ -39,6 +39,8 @@ async function init() {
       created_on TEXT, UNIQUE(supplier_id, invoice_no));
     CREATE TABLE IF NOT EXISTS purchase_lines(id INTEGER PRIMARY KEY, purchase_id INTEGER, inventory_id INTEGER, name TEXT, category TEXT,
       subcategory TEXT, hsn TEXT, gst_rate REAL, qty INTEGER, rate REAL, imei TEXT, imei2 TEXT);
+    CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, fields TEXT, created_on TEXT);
+    CREATE TABLE IF NOT EXISTS fees(id INTEGER PRIMARY KEY, name TEXT, hsn TEXT, match TEXT, created_on TEXT);
   `);
   const n = await d.getFirstAsync('SELECT COUNT(*) c FROM shops');
   if (!n.c) await d.runAsync(
@@ -64,7 +66,8 @@ async function init() {
       await d.execAsync('ALTER TABLE products_new RENAME TO products');
     });
   }
-  await addCols('products', [['article_no', 'TEXT']]);
+  // invoice_name: the model name as printed on the supplier invoice, when it was renamed (still matches next time)
+  await addCols('products', [['article_no', 'TEXT'], ['extra', 'TEXT'], ['invoice_name', 'TEXT']]);
   await d.execAsync("CREATE UNIQUE INDEX IF NOT EXISTS ux_product_hsn_ean ON products(hsn, ean) WHERE ean IS NOT NULL AND ean <> ''");
   // TVs were first saved as accessories of type "TV": they are their own category now
   await d.runAsync("UPDATE inventory SET category='tv', subcategory=NULL WHERE category='accessory' AND subcategory='TV'");
@@ -207,7 +210,7 @@ export async function createPurchase({ shop: shopArg, supplier, invoiceNo, irn, 
          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [l.name, l.hsn, l.gst_rate, phone ? (l.imei || null) : null, phone ? (l.imei2 || null) : null, l.serial || null,
          (l.rate * qty - (l.disc || 0)) / qty, l.price || 0, qty, purchaseDate, purchaseDate, l.brand || null, l.color || null, phone ? (l.ram || null) : null,
-         phone ? (l.storage || null) : null, l.price || null, shop.id, l.category, acc ? l.subcategory : null, pid]);
+         phone ? (l.storage || null) : null, Number(l.mrp) || null, shop.id, l.category, acc ? l.subcategory : null, pid || l.product_id || null]);
       await d.runAsync(
         'INSERT INTO purchase_lines(purchase_id,inventory_id,name,category,subcategory,hsn,gst_rate,qty,rate,imei,imei2,disc) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
         [id, inv.lastInsertRowId, l.name, l.category, phone ? null : l.subcategory, l.hsn, l.gst_rate, qty, l.rate, phone ? (l.imei || null) : null, phone ? (l.imei2 || null) : null, l.disc || 0]);
@@ -226,19 +229,49 @@ export const allProducts = async () => (await db()).getAllAsync('SELECT * FROM p
 export async function addProduct(p) {
   const d = await db();
   const ean = (p.ean || '').trim(), art = (p.article_no || '').trim();
+  const sub = p.category === 'accessory' ? (p.subcategory || null) : null;
+  const extra = p.extra && Object.keys(p.extra).length ? JSON.stringify(p.extra) : null;
   const dup = await d.getFirstAsync(
     `SELECT id FROM products WHERE hsn=? AND ((?<>'' AND ean=?) OR (?<>'' AND article_no=?)
-       OR (?='' AND ?='' AND COALESCE(ean,'')='' AND COALESCE(article_no,'')='' AND model=?))`,
-    [p.hsn, ean, ean, art, art, ean, art, p.model]);
+       OR (?='' AND ?='' AND COALESCE(ean,'')='' AND COALESCE(article_no,'')='' AND (model=? OR model=? OR invoice_name=?)))`,
+    [p.hsn, ean, ean, art, art, ean, art, p.model, p.invoice_name || p.model, p.invoice_name || p.model]);
   if (dup) {
-    await d.runAsync('UPDATE products SET brand=?, category=?, subcategory=? WHERE id=?', [p.brand || null, p.category, p.subcategory || null, dup.id]);
+    await d.runAsync('UPDATE products SET model=?, invoice_name=COALESCE(invoice_name, ?), brand=?, category=?, subcategory=?, color=COALESCE(?, color), extra=COALESCE(?, extra) WHERE id=?',
+      [p.model, p.invoice_name && p.invoice_name !== p.model ? p.invoice_name : null, p.brand || null, p.category, sub, p.color || null, extra, dup.id]);
     return dup.id;
   }
   const manufacturer = await findManufacturer(p.brand);
   return (await d.runAsync(
-    'INSERT INTO products(ean,article_no,model,category,subcategory,brand,manufacturer,hsn,gst_rate,created_on) VALUES(?,?,?,?,?,?,?,?,?,?)',
-    [ean || null, art || null, p.model, p.category, p.category === 'accessory' ? (p.subcategory || null) : null, p.brand || null, manufacturer,
-     p.hsn, Number(p.gst_rate) || 0, new Date().toISOString()])).lastInsertRowId;
+    'INSERT INTO products(ean,article_no,model,invoice_name,category,subcategory,brand,manufacturer,hsn,gst_rate,color,extra,created_on) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    [ean || null, art || null, p.model, p.invoice_name && p.invoice_name !== p.model ? p.invoice_name : null, p.category, sub, p.brand || null, manufacturer,
+     p.hsn, Number(p.gst_rate) || 0, p.color || null, extra, new Date().toISOString()])).lastInsertRowId;
+}
+
+// ---- Categories added by the shop (e.g. Smart Watch), beside Phone, TV and Accessories. Sold by quantity, like
+// accessories. fields: the names of the extra details asked for this category (e.g. ["Strap", "Display"]).
+export async function allCategories() {
+  const rows = await (await db()).getAllAsync('SELECT * FROM categories ORDER BY name');
+  return rows.map(r => ({ ...r, fields: r.fields ? JSON.parse(r.fields) : [] }));
+}
+export async function saveCategory(name, fields) {
+  const d = await db();
+  const n = name.trim();
+  const old = await d.getFirstAsync('SELECT * FROM categories WHERE name=?', [n]);
+  const list = [...new Set([...(old && old.fields ? JSON.parse(old.fields) : []), ...fields.map(f => f.trim()).filter(Boolean)])];
+  if (old) await d.runAsync('UPDATE categories SET fields=? WHERE id=?', [JSON.stringify(list), old.id]);
+  else await d.runAsync('INSERT INTO categories(name,fields,created_on) VALUES(?,?,?)', [n, JSON.stringify(list), new Date().toISOString()]);
+  return old ? old.name : n; // the spelling already saved wins ("smart watch" = "Smart Watch")
+}
+
+// ---- Fees remembered from supplier invoices (delivery fee, packing...): never stock. A later invoice line with the
+// same HSN and the same text (match) is shown as a service charge, like the convenience fee.
+export const allFees = async () => (await db()).getAllAsync('SELECT * FROM fees');
+export async function addFee(f) {
+  const d = await db();
+  const hsn = (f.hsn || '').trim(), match = (f.match || '').trim();
+  const dup = await d.getFirstAsync("SELECT id FROM fees WHERE COALESCE(hsn,'')=? AND match=?", [hsn, match]);
+  if (dup) return d.runAsync('UPDATE fees SET name=? WHERE id=?', [f.name.trim(), dup.id]);
+  return d.runAsync('INSERT INTO fees(name,hsn,match,created_on) VALUES(?,?,?,?)', [f.name.trim(), hsn, match, new Date().toISOString()]);
 }
 
 // "Xiaomi / Redmi / POCO" matches Xiaomi, Redmi or POCO

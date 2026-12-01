@@ -5,6 +5,7 @@ import { calc, money, printInvoice, shareInvoicePdf } from '../invoice';
 import Scanner from '../Scanner';
 import ShopPicker from '../ShopPicker';
 import { useShop } from '../useShop';
+import { catLabel, isUnit } from '../catalog';
 import { Btn, Card, Chip, Field, H, ScanIconButton, s, C } from '../ui';
 
 const emptyCust = { name: '', mobile: '', address: '', gstin: '' };
@@ -43,7 +44,7 @@ export default function BillingScreen() {
     setQ(text);
     if (text.trim().length < 2) return setHits([]);
     const d = await db(); const like = `%${text.trim()}%`;
-    setHits(await d.getAllAsync("SELECT * FROM inventory WHERE status='in_stock' AND qty>0 AND (name LIKE ? OR imei LIKE ? OR imei2 LIKE ? OR serial LIKE ? OR brand LIKE ? OR color LIKE ? OR ram LIKE ? OR storage LIKE ? OR subcategory LIKE ?) LIMIT 8", [like, like, like, like, like, like, like, like, like]));
+    setHits(await d.getAllAsync("SELECT * FROM inventory WHERE status='in_stock' AND qty>0 AND (name LIKE ? OR imei LIKE ? OR imei2 LIKE ? OR serial LIKE ? OR brand LIKE ? OR color LIKE ? OR ram LIKE ? OR storage LIKE ? OR subcategory LIKE ? OR category LIKE ?) LIMIT 8", [like, like, like, like, like, like, like, like, like, like]));
   };
   const addItem = inv => {
     setLines(ls => {
@@ -106,16 +107,16 @@ export default function BillingScreen() {
         {hits.map(h => (
           <TouchableOpacity key={h.id} onPress={() => addItem(h)} style={{ paddingVertical: 8, borderBottomWidth: 1, borderColor: C.line }}>
             <Text style={{ color: C.ink }}>{h.name}</Text>
-            <Text style={s.mute}>{[h.category === 'accessory' ? h.subcategory : '', h.color, h.storage, h.ram].filter(Boolean).join(' · ')}{h.color || h.ram || h.storage || h.category === 'accessory' ? ' · ' : ''}{h.imei ? `IMEI ${h.imei}${h.imei2 ? ` / ${h.imei2}` : ''}` : h.category === 'tv' && h.serial ? `TV · S/N ${h.serial}` : `${h.qty} in stock`} · {money(h.price)}</Text>
+            <Text style={s.mute}>{[h.category === 'accessory' ? h.subcategory : isUnit(h.category) ? '' : h.category, h.color, h.storage, h.ram].filter(Boolean).join(' · ')}{h.color || h.ram || h.storage || h.category === 'accessory' ? ' · ' : ''}{h.imei ? `IMEI ${h.imei}${h.imei2 ? ` / ${h.imei2}` : ''}` : h.category === 'tv' && h.serial ? `TV · S/N ${h.serial}` : `${h.qty} in stock`} · {money(h.price)}</Text>
           </TouchableOpacity>))}
         {lines.map((l, i) => (
           <View key={l.inv.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderColor: C.line }}>
             <Text style={{ fontWeight: '600', color: C.ink }}>{l.inv.name}</Text>
-            {l.inv.category === 'accessory' && <Text style={s.mute}>{l.inv.subcategory || 'Accessory'} · {l.inv.qty} in stock</Text>}
+            {!isUnit(l.inv.category) && <Text style={s.mute}>{l.inv.subcategory || catLabel(l.inv.category)} · {l.inv.qty} in stock</Text>}
             {!!l.inv.imei && <Text style={s.mute}>IMEI {l.inv.imei}{l.inv.imei2 ? ` / ${l.inv.imei2}` : ''}{l.inv.serial ? ` · S/N ${l.inv.serial}` : ''}</Text>}
             {!l.inv.imei && !!l.inv.serial && <Text style={s.mute}>{l.inv.category === 'tv' ? 'TV · ' : ''}S/N {l.inv.serial}</Text>}
             <View style={[s.row, { marginTop: 6 }]}>
-              {l.inv.category === 'accessory' ? (
+              {!isUnit(l.inv.category) ? (
                 <View style={s.row}>
                   <Btn title="-" kind="ghost" onPress={() => setQty(i, l.qty - 1)} style={{ paddingVertical: 4, paddingHorizontal: 12 }} />
                   <TextInput style={[s.input, { width: 54, marginHorizontal: 6, paddingVertical: 4, textAlign: 'center' }]} keyboardType="number-pad"

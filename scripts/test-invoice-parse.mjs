@@ -282,6 +282,22 @@ if (pb) {
   eq('new product to add: accessory, power bank from HSN 8507 (PB)', q.unknown.map(u => [u.hsn, u.ean, u.article_no, u.model, u.category, u.subcategory]),
     [['85076000', '8902901196795', '494749141', 'Reconnect PB1013', 'accessory', 'Power bank']]);
   eq('only the new-product note (PB)', q.problems, ['1 product(s) on this invoice are not in your Products list. Add their details below.']);
+  eq('unknown line keeps its text and amount, for a Fee (PB)', [q.unknown[0].match, q.unknown[0].amount], ['reconnect pb1013', 4190]);
+
+  // marked as a Fee on the invoice page: it is a service charge from then on, never stock
+  const asFee = P.parseInvoice(pb, { ...relCtx, products: [], fees: [{ name: 'Delivery', hsn: '85076000', match: 'reconnect pb1013' }] });
+  eq('remembered fee: no stock lines, nothing to add (PB)', [asFee.lines.length, asFee.unknown.length], [0, 0]);
+  eq('remembered fee shown as a charge (PB)', [asFee.goodsTotal, asFee.charges.map(c => [c.name, c.amount])], [0, [['Convenience Fee', 9], ['Delivery', 4190]]]);
+
+  // saved as a product of a new category (Smart Watch): counted by qty like accessories, merged, linked to the product
+  const sw = P.parseInvoice(pb, { ...relCtx, products: [{ id: 7, hsn: '85076000', ean: '8902901196795', article_no: '494749141', model: 'Reconnect PB1013',
+    category: 'Smart Watch', subcategory: null, brand: 'Reconnect', color: 'Black' }] });
+  // renamed on the invoice page: the product keeps the printed name too, so the next invoice still matches it
+  const ren = P.parseInvoice(pb, { ...relCtx, products: [{ id: 8, hsn: '85076000', ean: '', article_no: '', model: 'Reconnect Power Bank 10000',
+    invoice_name: 'Reconnect PB1013', category: 'accessory', subcategory: 'Power bank', brand: 'Reconnect' }] });
+  eq('renamed product found by its invoice name, stock gets the new name (PB)', [ren.unknown.length, ren.lines.map(l => [l.name, l.qty, l.product_id])],
+    [0, [['Reconnect Power Bank 10000', 10, 8]]]);
+  eq('new category: one item, qty 10, no sub category (PB)', sw.lines.map(l => [l.category, l.subcategory, l.qty, l.color, l.product_id]), [['Smart Watch', null, 10, 'Black', 7]]);
 }
 
 console.log(fails ? `\n${fails} test(s) FAILED` : '\nAll tests passed');

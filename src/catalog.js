@@ -5,7 +5,12 @@ export const DEFAULT_SUB = 'Headset';
 export const CATEGORIES = [{ id: 'phone', label: 'Phone' }, { id: 'tv', label: 'TV' }, { id: 'accessory', label: 'Accessories' }];
 // Phones and TVs are one per IMEI / serial number (qty 1); accessories are counted by qty.
 export const isUnit = c => c === 'phone' || c === 'tv';
-export const catLabel = (c, sub) => (c === 'accessory' ? `Accessory · ${sub || 'Other'}` : c === 'tv' ? 'TV' : 'Phone');
+// A category added by the shop (e.g. 'Smart Watch') is stored by its name and shown as it is.
+export const catLabel = (c, sub) => (c === 'accessory' ? `Accessory · ${sub || 'Other'}` : c === 'tv' ? 'TV' : !c || c === 'phone' ? 'Phone' : c);
+// Invoice items whose category is not known yet: a Fee (not stock) or a Product (its category is chosen in a popup)
+export const OTHER = 'other';
+export const NEW_ITEM_CATEGORIES = [...CATEGORIES, { id: OTHER, label: 'Other' }];
+export const OTHER_SUBS = ['Fee', 'Product'];
 
 // The item type (row of the HSN list) for a category and accessory sub category.
 // Mouse and Mouse pad are not in the HSN list yet: their HSN is typed by hand until the CA confirms the codes.

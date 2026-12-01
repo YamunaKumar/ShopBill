@@ -217,7 +217,8 @@ export default function InventoryScreen() {
   const list = items.filter(i =>
     (show === 'all' || i.status === show) &&
     (filterShop === 'all' || i.shop_id === filterShop) &&
-    (filterCat === 'all' || (filterCat === 'phone' ? (i.category || 'phone') === 'phone' : filterCat === 'tv' ? i.category === 'tv' : i.subcategory === filterCat)) &&
+    (filterCat === 'all' || (filterCat === 'phone' ? (i.category || 'phone') === 'phone' : filterCat === 'tv' ? i.category === 'tv'
+      : filterCat.startsWith('c:') ? i.category === filterCat.slice(2) : i.subcategory === filterCat)) &&
     (!q || [i.name, i.ean, i.manufacturer, i.imei, i.imei2, i.serial, i.brand, i.color, i.ram, i.storage, i.subcategory, i.shop_name].some(v => (v || '').toLowerCase().includes(ql))));
 
   return (
@@ -326,7 +327,9 @@ export default function InventoryScreen() {
               <Chip title="All" on={show === 'all'} onPress={() => setShow('all')} />
             </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 6 }}>
-              {[['all', 'All types'], ['phone', 'Phones'], ['tv', 'TVs'], ...SUBCATS.map(x => [x, x])].map(([id, label]) => (
+              {[['all', 'All types'], ['phone', 'Phones'], ['tv', 'TVs'], ...SUBCATS.map(x => [x, x]),
+                // categories the shop added from supplier invoices (Smart Watch...)
+                ...[...new Set(items.map(i => i.category).filter(c => c && !['phone', 'tv', 'accessory'].includes(c)))].map(c => [`c:${c}`, c])].map(([id, label]) => (
                 <Chip key={id} title={label} on={filterCat === id} onPress={() => setFilterCat(id)} />
               ))}
             </ScrollView>
