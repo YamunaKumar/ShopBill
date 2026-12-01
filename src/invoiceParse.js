@@ -172,13 +172,17 @@ function phoneDetails(desc, brands) {
   }
   return out;
 }
-function accessoryType(desc) {
+function accessoryType(desc, hsn = '') {
   const d = desc.toLowerCase();
   if (/power\s*bank/.test(d)) return 'Power bank';
   if (/mouse\s*pad/.test(d)) return 'Mouse pad';
   if (/\bmouse\b/.test(d)) return 'Mouse';
   if (/charg|adapt|adopt/.test(d)) return 'Charger';
   if (/head|ear|bud|tws|neckband|airdopes/.test(d)) return 'Headset';
+  // no type word in the name ("Reconnect PB1013"): the HSN tells it (as in the HSN list)
+  if (/^8507/.test(hsn)) return 'Power bank';
+  if (/^8504/.test(hsn)) return 'Charger';
+  if (/^8518/.test(hsn)) return 'Headset';
   return null;
 }
 
@@ -307,7 +311,12 @@ export function parseInvoice(rawRows, ctx) {
     const before = [...r.cells.slice(0, hCell), ...(pre ? [{ ...r.cells[hCell], text: pre }] : [])];
     const entry = { row: i, page: r.page, y: r.y, cell: r.cells[hCell], code, before, after };
     if (codeRe === sacRe) { if (lastNum > 0) charges.push({ ...entry, amount: lastNum }); continue; }
-    if (!amts.length) continue;
+    // Amounts are usually printed "419.00" or "4,199"; some invoices print plain whole rupees ("419"). A whole
+    // number counts as the line amount when it is the last of two or more numbers after the HSN (qty ... amount),
+    // or when it is 10 or more (not a lone qty).
+    const nums = after.join(' ').match(/\d[\d,]*(?:\.\d+)?/g) || [];
+    const amount = amts.length ? amts[amts.length - 1] : (lastNum > 0 && (nums.length >= 2 || lastNum >= 10) ? lastNum : null);
+    if (amount === null) continue;
     const hsn = code;
     const q = /^\s*(\d+)(?:\.0+)?\s*(?:nos?\b\.?|pcs?\b\.?|pieces?|units?|qty)?\s*$/i;
     const qc = after.find(t => q.test(t) && !/^\s*0\s*$/.test(t));
@@ -315,7 +324,29 @@ export function parseInvoice(rawRows, ctx) {
     const pr = /(\d{1,2}(?:\.\d+)?)\s*%/.exec(after.join(' '));
     let gstRate = pr && GST_RATES.includes(Number(pr[1])) ? Number(pr[1]) : null;
     if (gstRate === null) gstRate = docRate ?? ctx.hsnRates[hsn.slice(0, 4)] ?? 18;
-    items.push({ ...entry, hsn, qty, gstRate, amount: amts[amts.length - 1] });
+    items.push({ ...entry, hsn, qty, gstRate, amount });
+  }
+  // Items printed WITHOUT an HSN: a priced line inside the item table (after the heading, before the total) that is
+  // not an item, a charge, or a tax / round-off / total line. Its HSN is taken from the Products list (by barcode)
+  // or typed in "Add product details".
+  {
+    const tableStart = hsnHeadIdx >= 0 ? hsnHeadIdx + 1 : (items.length ? Math.min(...items.map(e => e.row)) : end);
+    const taken = new Set([...items, ...charges].map(e => e.row));
+    const notItem = /\b[csi]gst\b|\bvat\b|round|\btax|total|discount|\bless\b|freight|batch|\bean\b|imei|s\/no|serial|amount\s*(in|chargeable)|rupees/i;
+    for (let i = tableStart; i < end; i++) {
+      const r = rows[i];
+      if (taken.has(i) || notItem.test(rowText(r))) continue;
+      const priced = r.cells.filter(c => c.x > 0.5 && amountsIn(` ${c.text}`).length);
+      if (!priced.length) continue;
+      const first = priced[0];
+      const after = r.cells.filter(c => c.x >= first.x - 0.005).map(c => c.text);
+      const amts = amountsIn(after.join(' | '));
+      const q = /^\s*(\d+)(?:\.0+)?\s*(?:nos?\b\.?|pcs?\b\.?|pieces?|units?|qty)?\s*$/i;
+      const qc = r.cells.filter(c => c.x > 0.5 && c.x < first.x).map(c => c.text).find(t => q.test(t) && !/^\s*0\s*$/.test(t));
+      items.push({ row: i, page: r.page, y: r.y, cell: first, code: '', before: r.cells.filter(c => c.x + c.w <= first.x + 0.005), after,
+        hsn: '', qty: qc ? Number(q.exec(qc)[1]) : 1, gstRate: docRate ?? 18, amount: amts[amts.length - 1] });
+    }
+    items.sort((a, b) => a.row - b.row);
   }
   if (!items.length) problems.push('Could not find any items on the invoice.');
 
@@ -400,7 +431,9 @@ export function parseInvoice(rawRows, ctx) {
     it.desc = it.desc.replace(/^\s*\d{1,3}\s*[.)|-]?\s+/, '').replace(/\s+/g, ' ').trim();
   }
   for (const ch of charges) {
-    const left = [...owner.entries()].filter(([, e]) => e === ch).flatMap(([i]) => rows[i].cells.filter(c => c.x + c.w <= ch.cell.x + 0.005));
+    // only its own line and the lines right next to it (never the page heading above the table)
+    const left = [...owner.entries()].filter(([i, e]) => e === ch && rows[i].page === ch.page && Math.abs(rows[i].y - ch.y) < 0.02)
+      .flatMap(([i]) => rows[i].cells.filter(c => c.x + c.w <= ch.cell.x + 0.005));
     ch.name = (left.filter(c => /[A-Za-z]{3}/.test(c.text)).map(c => c.text).join(' ') || 'Service charge').trim();
   }
 
@@ -423,10 +456,20 @@ export function parseInvoice(rawRows, ctx) {
   //    product. Its category, sub category and brand come from there. Items not in the list are returned in
   //    `unknown`, so their details can be added on the invoice page and the PDF read again.
   const products = ctx.products || [];
-  const findProduct = it => products.find(p => p.hsn === it.hsn && (
-    (it.ean && p.ean === it.ean) || (it.article && p.article_no === it.article) || (!it.ean && !it.article && p.model === it.desc)));
-  const guessCategory = it => (/^8528/.test(it.hsn) ? 'tv'
-    : /^8517/.test(it.hsn) && !/watch|band\b/i.test(it.desc) && (it.imeis.length > 0 || /\d+\s*gb|\b[45]g\b|phone|mobile/i.test(it.desc)) ? 'phone'
+  const norm = s => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const sameCode = (p, it) => (it.ean && p.ean === it.ean) || (it.article && p.article_no === it.article);
+  const noCodes = p => !p.ean && !p.article_no;
+  // 1) same HSN and same barcode; 2) a product saved without EAN / Article No. with the same HSN and model name
+  //    (its EAN / Article No. are then filled in from the invoice); 3) a line printed without an HSN: by barcode
+  //    alone, taking the HSN from the product.
+  const findProduct = it => (it.hsn
+    ? products.find(p => p.hsn === it.hsn && sameCode(p, it))
+      || products.find(p => p.hsn === it.hsn && norm(p.model) === norm(it.desc) && (noCodes(p) || (!it.ean && !it.article)))
+    : products.find(p => sameCode(p, it)));
+  const productUpdates = []; // products that get their EAN / Article No. from this invoice
+  // first guess of the category for "Add product details" (it can be changed there); with no HSN, by IMEI and name
+  const guessCategory = it => (/^8528/.test(it.hsn) || (!it.hsn && /\b(tv|television|led tv|smart tv)\b/i.test(it.desc)) ? 'tv'
+    : (/^8517/.test(it.hsn) || !it.hsn) && !/watch|band\b/i.test(it.desc) && (it.imeis.length > 0 || /\d+\s*gb|\b[45]g\b|phone|mobile/i.test(it.desc)) ? 'phone'
       : 'accessory');
   const unknown = [];
 
@@ -435,11 +478,15 @@ export function parseInvoice(rawRows, ctx) {
   for (const it of items) {
     const lineIncl = inclTax ? it.amount : withTax(it.amount, it.gstRate);
     const unit = Math.round((lineIncl / it.qty) * 10000) / 10000;
-    if (!it.desc) problems.push(`Could not read the description of the item with HSN ${it.hsn}.`);
+    if (!it.desc) problems.push(`Could not read the description of the item ${it.hsn ? `with HSN ${it.hsn}` : 'with no HSN'}.`);
     // the line's key uses the HSN as printed; a corrected HSN (typed on the invoice page) replaces it
     const lineKey = `${it.hsn}|${it.ean || it.article || it.desc}`;
     if (ctx.hsnOverrides && ctx.hsnOverrides[lineKey]) it.hsn = ctx.hsnOverrides[lineKey];
     const prod = findProduct(it);
+    if (prod && !it.hsn) it.hsn = prod.hsn; // no HSN on the invoice: the product's HSN
+    if (prod && noCodes(prod) && (it.ean || it.article) && !productUpdates.some(u => u.id === prod.id)) {
+      productUpdates.push({ id: prod.id, model: prod.model, ean: it.ean || '', article_no: it.article || '' });
+    }
     const category = prod ? (prod.category || 'phone') : guessCategory(it);
     const d = category === 'phone' ? phoneDetails(it.desc, ctx.brands) : { brand: '', ram: '', storage: '', color: '' };
     if (prod) {
@@ -449,7 +496,7 @@ export function parseInvoice(rawRows, ctx) {
       const key = lineKey;
       if (!unknown.some(u => u.key === key)) {
         unknown.push({ key, hsn: it.hsn, ean: it.ean, article_no: it.article, model: it.desc, gst_rate: it.gstRate,
-          category, brand: d.brand, subcategory: category === 'accessory' ? accessoryType(it.desc) : null });
+          category, brand: d.brand, subcategory: category === 'accessory' ? accessoryType(it.desc, it.hsn) : null });
       }
     }
     const base = { ean: it.ean, article_no: it.article, name: it.desc, ...d, hsn: it.hsn, gst_rate: it.gstRate, rate: unit, disc: 0, price: 0, known: !!prod };
@@ -468,9 +515,21 @@ export function parseInvoice(rawRows, ctx) {
       for (let n = 0; n < it.qty; n++) lines.push({ ...base, category, subcategory: null, imei: '', imei2: '', serial: it.serials[n] || '', qty: 1 });
     } else {
       // accessories: one stock line per serial number when every unit has one, else one line with the qty
-      const acc = { ...base, category, subcategory: (prod && prod.subcategory) || accessoryType(it.desc), imei: '', imei2: '' };
+      const acc = { ...base, category, subcategory: (prod && prod.subcategory) || accessoryType(it.desc, it.hsn), imei: '', imei2: '' };
       if (it.serials.length === it.qty) it.serials.forEach(sn => lines.push({ ...acc, serial: sn, qty: 1 }));
       else lines.push({ ...acc, serial: '', qty: it.qty });
+    }
+  }
+  // Accessories without a serial number: the same product at the same price on several invoice lines becomes ONE
+  // stock item with the quantities added up (10 lines of 1 power bank = 1 item, qty 10).
+  for (let i = 0; i < lines.length; i++) {
+    const a = lines[i];
+    if (a.category !== 'accessory' || a.serial) continue;
+    const same = b => b.category === 'accessory' && !b.serial && b.hsn === a.hsn && b.name === a.name
+      && (b.ean || '') === (a.ean || '') && (b.article_no || '') === (a.article_no || '')
+      && Math.abs(b.rate - a.rate) < 0.005 && b.gst_rate === a.gst_rate && b.subcategory === a.subcategory;
+    for (let j = lines.length - 1; j > i; j--) {
+      if (same(lines[j])) { a.qty += lines[j].qty; lines.splice(j, 1); }
     }
   }
   if (unknown.length) problems.push(`${unknown.length} product(s) on this invoice are not in your Products list. Add their details below.`);
@@ -482,5 +541,5 @@ export function parseInvoice(rawRows, ctx) {
   else if (!ctx.shopGstins.includes(buyerGstin)) problems.push(`The invoice is addressed to GSTIN ${buyerGstin}, which is not one of your shops.`);
 
   return { supplierGstin, buyerGstin, buyerName, buyerAddress, supplierName, supplierAddress, invoiceNo, date, irn, total: r2(total),
-    goodsTotal: r2(total - chargeSum), charges: chargeList, lines, unknown, problems };
+    goodsTotal: r2(total - chargeSum), charges: chargeList, lines, unknown, productUpdates, problems };
 }

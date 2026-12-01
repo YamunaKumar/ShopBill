@@ -96,7 +96,7 @@ export default function PurchaseScreen() {
   const totals = useMemo(() => {
     let gross = 0, taxable = 0;
     // rate and selling price can be being typed (text): count them as numbers
-    for (const r of rows) { const net = (Number(r.rate) || 0) * r.qty - (Number(r.disc) || 0); gross += net; taxable += net / (1 + r.gst_rate / 100); }
+    for (const r of rows) { const net = (Number(r.rate) || 0) * (Number(r.qty) || 0) - (Number(r.disc) || 0); gross += net; taxable += net / (1 + r.gst_rate / 100); }
     const total = Math.round(gross), tax = gross - taxable;
     return { gross, taxable, tax, total, round: total - gross };
   }, [rows]);
@@ -158,6 +158,14 @@ export default function PurchaseScreen() {
   const applyImport = async readRows => {
     const d = await db();
     const r = await parseInvoiceRows(readRows, d, hsnFix.current);
+    // products saved without EAN / Article No. that this invoice matched by HSN + model: fill their codes in now
+    // (only empty ones), so the next invoice finds them by barcode
+    const filled = [];
+    for (const u of r.productUpdates) {
+      await d.runAsync("UPDATE products SET ean=COALESCE(NULLIF(ean,''),?), article_no=COALESCE(NULLIF(article_no,''),?) WHERE id=?",
+        [u.ean || null, u.article_no || null, u.id]);
+      filled.push(`${u.model}: ${[u.ean && `EAN ${u.ean}`, u.article_no && `Article No. ${u.article_no}`].filter(Boolean).join(', ')}`);
+    }
     const allShops = await d.getAllAsync('SELECT * FROM shops');
     const target = allShops.find(x => x.gstin && x.gstin === r.buyerGstin) || shop;
     const known = r.supplierGstin ? await d.getFirstAsync('SELECT * FROM suppliers WHERE gstin=?', [r.supplierGstin]) : null;
@@ -178,7 +186,7 @@ export default function PurchaseScreen() {
     setH({ supplierName: supplier.name, gstin: supplier.gstin, address: supplier.address, phone: supplier.phone,
       invoiceNo: r.invoiceNo, irn: r.irn, total: r.goodsTotal ? String(r.goodsTotal) : '' });
     setInvBuyer({ name: r.buyerName, gstin: r.buyerGstin, address: r.buyerAddress });
-    setImportInfo(chargeNote);
+    setImportInfo([chargeNote, filled.length ? `Barcode added to your Products list from this invoice: ${filled.join('; ')}.` : ''].filter(Boolean).join('\n'));
     // amounts rounded to paise for editing; the total check allows Rs. 1
     setRows(r.lines.map(l => ({ ...l, rate: String(Math.round(l.rate * 100) / 100), price: l.price ? String(l.price) : '' })));
     setNewProds(r.unknown.map(u => ({ ...u, hsnIn: u.hsn, brand: u.brand || '', subcategory: u.subcategory || DEFAULT_SUB })));
@@ -228,7 +236,9 @@ export default function PurchaseScreen() {
     } finally { setSavingProds(false); }
   };
   // edit an imported item's amount (rate incl. GST) or selling price before saving
-  const setRow = (i, k) => v => setRows(x => x.map((r, j) => (j === i ? { ...r, [k]: v.replace(/[^\d.]/g, '') } : r)));
+  const setRow = (i, k) => v => setRows(x => x.map((r, j) => (j === i ? { ...r, [k]: k === 'qty' ? v.replace(/\D/g, '') : v.replace(/[^\d.]/g, '') } : r)));
+  // accessories without a serial number are one stock item with a quantity, which can be changed here
+  const qtyEditable = r => r.category === 'accessory' && !r.serial;
 
   const save = async () => {
     if (saving) return;
@@ -241,12 +251,14 @@ export default function PurchaseScreen() {
     if (!h.invoiceNo.trim()) return Alert.alert('Enter the supplier invoice number');
     if (!rows.length) return Alert.alert('Add at least one item');
     if (newProds.length) return Alert.alert('Add the product details first', `${newProds.length} item(s) on this invoice are not in your Products list. Fill in "Add product details" and tap Save products.`);
+    const noQty = rows.find(r => !(parseInt(r.qty, 10) >= 1));
+    if (noQty) return Alert.alert('Check the quantity', `${noQty.name}: the quantity must be 1 or more.`);
     const bad = rows.find(r => !(Number(r.rate) > 0));
     if (bad) return Alert.alert('Check the amount', `${bad.name}: enter the amount (rate incl. GST).`);
     if (imported && invBuyer && invBuyer.gstin && shop.gstin !== invBuyer.gstin) {
       return Alert.alert('Check the shop', `The invoice is addressed to GSTIN ${invBuyer.gstin}, but the shop chosen above has ${shop.gstin}.`);
     }
-    const lines = rows.map(r => ({ ...r, rate: Number(r.rate) || 0, price: Number(r.price) || 0, disc: Number(r.disc) || 0 }));
+    const lines = rows.map(r => ({ ...r, qty: parseInt(r.qty, 10), rate: Number(r.rate) || 0, price: Number(r.price) || 0, disc: Number(r.disc) || 0 }));
     setSaving(true);
     try {
       await createPurchase({
@@ -370,7 +382,8 @@ export default function PurchaseScreen() {
                   {[p.ean && `EAN ${p.ean}`, p.article_no && `Article No. ${p.article_no}`].filter(Boolean).join(' · ') || 'No barcode on the invoice'}
                 </Text>
                 <View style={s.row}>
-                  <Field style={{ flex: 1, marginRight: 8 }} label="HSN" value={p.hsn} onChangeText={v => setNP(i, 'hsn')(v.replace(/\D/g, '').slice(0, 8))} keyboardType="number-pad" />
+                  <Field style={{ flex: 1, marginRight: 8 }} label={p.hsnIn ? 'HSN' : 'HSN (not on the invoice: type it)'} value={p.hsn}
+                    onChangeText={v => setNP(i, 'hsn')(v.replace(/\D/g, '').slice(0, 8))} keyboardType="number-pad" />
                   <Field style={{ flex: 1 }} label="Brand name" value={p.brand} onChangeText={setNP(i, 'brand')} />
                 </View>
                 <Text style={s.label}>Category</Text>
@@ -458,6 +471,12 @@ export default function PurchaseScreen() {
             <Text style={s.mute}>{[r.ean && `EAN ${r.ean}`, r.storage, r.ram && `RAM ${r.ram}`, r.color].filter(Boolean).join(' · ')}{r.imei ? ` IMEI ${r.imei}${r.imei2 ? ` / ${r.imei2}` : ''}` : ''}{r.serial ? ` S/N ${r.serial}` : ''}</Text>
             {/* amount (rate incl. GST) and selling price can be changed before saving */}
             <View style={[s.row, { marginTop: 6 }]}>
+              {qtyEditable(r) && (
+                <View style={{ width: 70, marginRight: 8 }}>
+                  <Text style={s.label}>Qty</Text>
+                  <TextInput style={s.input} value={String(r.qty ?? '')} onChangeText={setRow(i, 'qty')} keyboardType="number-pad" />
+                </View>
+              )}
               <View style={{ flex: 1, marginRight: 8 }}>
                 <Text style={s.label}>Amount incl. GST (each)</Text>
                 <TextInput style={s.input} value={String(r.rate ?? '')} onChangeText={setRow(i, 'rate')} keyboardType="decimal-pad" />
@@ -468,7 +487,7 @@ export default function PurchaseScreen() {
               </View>
             </View>
             <View style={s.row}>
-              <Text style={[s.mute, { flex: 1 }]}>Qty {r.qty} × {money(Number(r.rate) || 0)}{Number(r.disc) ? ` - discount ${money(Number(r.disc))}` : ''} = {money(r.qty * (Number(r.rate) || 0) - (Number(r.disc) || 0))}</Text>
+              <Text style={[s.mute, { flex: 1 }]}>Qty {r.qty} × {money(Number(r.rate) || 0)}{Number(r.disc) ? ` - discount ${money(Number(r.disc))}` : ''} = {money((Number(r.qty) || 0) * (Number(r.rate) || 0) - (Number(r.disc) || 0))}</Text>
               <Btn title="Remove" kind="ghost" onPress={() => setRows(x => x.filter((_, k) => k !== i))} style={{ paddingVertical: 4 }} />
             </View>
           </View>))}

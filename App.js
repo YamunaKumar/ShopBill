@@ -11,6 +11,7 @@ import InvoicesScreen from './src/screens/InvoicesScreen';
 import ShopScreen from './src/screens/ShopScreen';
 import ProductsScreen from './src/screens/ProductsScreen';
 import PurchaseDetailScreen from './src/screens/PurchaseDetailScreen';
+import ProductDetailScreen from './src/screens/ProductDetailScreen';
 import HomeScreen from './src/screens/HomeScreen';
 import {MenuButton} from './src/Menu';
 
@@ -36,6 +37,19 @@ const BackToInvoices = ({navigation}) => (
 const purchaseDetailOptions = ({navigation}) => ({
   title: 'Supplier invoice',
   headerLeft: () => <BackToInvoices navigation={navigation} />,
+});
+
+const BackToProducts = ({navigation}) => (
+  <TouchableOpacity
+    onPress={() => navigation.navigate('Products')}
+    style={st.back}>
+    <Text style={st.backText}>{'‹ Back'}</Text>
+  </TouchableOpacity>
+);
+
+const productDetailOptions = ({navigation}) => ({
+  title: 'Product',
+  headerLeft: () => <BackToProducts navigation={navigation} />,
 });
 
 export default function App() {
@@ -73,6 +87,11 @@ export default function App() {
           name="PurchaseDetail"
           component={PurchaseDetailScreen}
           options={purchaseDetailOptions}
+        />
+        <Tab.Screen
+          name="ProductDetail"
+          component={ProductDetailScreen}
+          options={productDetailOptions}
         />
       </Tab.Navigator>
     </NavigationContainer>

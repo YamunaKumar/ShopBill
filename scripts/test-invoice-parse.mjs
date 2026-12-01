@@ -217,6 +217,23 @@ if (real) {
   eq('names (real OCR)', [...new Set(q.lines.map(l => `${l.name} | ${l.brand} | ${l.ram} | ${l.storage}`))], ['Moto g37 power 4 128 | Motorola | 4 GB | 128 GB']);
   eq('barcodes (real OCR)', q.lines.map(l => l.ean), [...Array(5).fill('840493619392'), ...Array(4).fill('840493619378')]);
   eq('totals and fee (real OCR)', [q.total, q.goodsTotal, q.charges], [146890.36, 146871.36, [{ name: 'Convenience Fee', amount: 19 }]]);
+
+  // An item printed WITHOUT an HSN: take the HSN "85171300" out of the first phone's line (its own piece).
+  const noHsn = real.map(r => ({ ...r, cells: r.cells.filter(c => !(c.text === '85171300' && r.cells.some(x => x.text === '358750989408693'))) }));
+  const n1 = P.parseInvoice(noHsn, relCtx);
+  eq('no HSN: still 9 phones (real OCR)', n1.lines.length, 9);
+  eq('no HSN: HSN taken from the product with that barcode (real OCR)', [n1.lines[0].imei, n1.lines[0].hsn, n1.lines[0].known], ['358750989408693', '85171300', true]);
+  eq('no HSN: no problems (real OCR)', n1.problems, []);
+  const n2 = P.parseInvoice(noHsn, { ...relCtx, products: [] });
+  eq('no HSN and not a known product: listed with an empty HSN to fill in (real OCR)',
+    n2.unknown.filter(u => !u.hsn).map(u => [u.hsn, u.ean, u.model, u.category]), [['', '840493619392', 'Moto g37 power 4 128', 'phone']]);
+
+  // A product saved by hand, without EAN / Article No.: found by HSN + model name, and its codes come from the invoice.
+  const handMade = { ...relCtx, products: [{ id: 7, hsn: '85171300', ean: null, article_no: null, model: 'Moto G37 Power 4 128', category: 'phone', brand: 'Motorola' }] };
+  const h1 = P.parseInvoice(real, handMade);
+  eq('product without codes found by HSN + model (real OCR)', [h1.unknown.length, h1.lines.every(l => l.known && l.brand === 'Motorola')], [0, true]);
+  eq('its EAN and Article No. are filled in from the invoice (real OCR)', h1.productUpdates,
+    [{ id: 7, model: 'Moto G37 Power 4 128', ean: '840493619392', article_no: '494794448' }]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -250,6 +267,21 @@ if (tv) {
   // a corrected HSN typed on the invoice page is used for that line
   const fixed = P.parseInvoice(tv, { ...relCtx, products: [], hsnOverrides: { '85287216|8908022201035': '85287299' } });
   eq('corrected HSN used (TV)', fixed.lines[0].hsn, '85287299');
+}
+
+// ---------------------------------------------------------------------------------------------
+// What ML Kit really read from a Reliance power bank invoice (samples/PowerBank.ocr.json, not in git):
+// 10 x Reconnect PB1013 at Rs. 419 printed as plain whole rupees ("419", no paise), a Rs. 9 Convenience Fee.
+let pb = null;
+try { pb = JSON.parse(readFileSync(new URL('../samples/PowerBank.ocr.json', import.meta.url), 'utf8')); } catch { console.log('\n(samples/PowerBank.ocr.json not found: power bank test skipped)'); }
+if (pb) {
+  console.log('\nReal ML Kit reading of the power bank invoice');
+  const q = P.parseInvoice(pb, { ...relCtx, products: [] });
+  eq('10 power banks on 10 lines = ONE item, qty 10 (PB)', q.lines.map(l => `${l.name} qty ${l.qty} x ${l.rate}`), ['Reconnect PB1013 qty 10 x 419']);
+  eq('total, goods, fee with its own name only (PB)', [q.total, q.goodsTotal, q.charges], [4199, 4190, [{ name: 'Convenience Fee', amount: 9 }]]);
+  eq('new product to add: accessory, power bank from HSN 8507 (PB)', q.unknown.map(u => [u.hsn, u.ean, u.article_no, u.model, u.category, u.subcategory]),
+    [['85076000', '8902901196795', '494749141', 'Reconnect PB1013', 'accessory', 'Power bank']]);
+  eq('only the new-product note (PB)', q.problems, ['1 product(s) on this invoice are not in your Products list. Add their details below.']);
 }
 
 console.log(fails ? `\n${fails} test(s) FAILED` : '\nAll tests passed');
