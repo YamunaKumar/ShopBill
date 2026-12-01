@@ -71,7 +71,8 @@ export default function BillingScreen() {
   const save = async () => {
     if (!cust.name.trim() || cust.mobile.length !== 10) return Alert.alert('Buyer details needed', 'Enter the buyer name and a 10-digit mobile number.');
     if (!lines.length) return Alert.alert('Add at least one item to the bill');
-    if (!shop.gstin) Alert.alert('GST number missing', 'Add your GSTIN under Shop to print a valid tax invoice.');
+    if (!shop.gstin) return Alert.alert('Shop GST number missing', 'Add a GST number for this shop under Shop before billing.');
+    if (lines.some(l => !(Number(l.price) > 0))) return Alert.alert('Price missing', 'An item has no selling price. Enter the price on that line.');
     try {
       const id = await createInvoice({ shop, customer: cust, lines, discountType: dType, discountVal: dVal, interState: inter, payMode: pay });
       Alert.alert('Invoice saved', 'What would you like to do?', [

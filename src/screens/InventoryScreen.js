@@ -2,11 +2,12 @@ import React, { useCallback, useRef, useState } from 'react';
 import { FlatList, ScrollView, Text, TextInput, View, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { db } from '../db';
+import { fmtInput, fmtShow, parseInput } from '../dt';
 import Scanner from '../Scanner';
 import OcrScanner from '../OcrScanner';
 import ShopPicker from '../ShopPicker';
 import { useShop } from '../useShop';
-import { Btn, Card, Chip, Dropdown, Field, H, ScanIconButton, Segmented, s, C } from '../ui';
+import { Btn, Card, Chip, DateTimeField, Dropdown, Field, H, ScanIconButton, Segmented, s, C } from '../ui';
 
 const blank = { name: '', brand: '', color: '', ram: '', storage: '', mrp: '', hsn: '8517', gst_rate: '18', imei: '', imei2: '', serial: '', cost: '', price: '', qty: '1' };
 const RAM_OPTIONS = ['2 GB', '3 GB', '4 GB', '6 GB', '8 GB', '12 GB', '16 GB', '32 GB', '64 GB'];
@@ -27,6 +28,7 @@ export default function InventoryScreen() {
   const { shops, activeId, shop, pick } = useShop();
   const [items, setItems] = useState([]);
   const [f, setF] = useState(blank);
+  const [pdate, setPdate] = useState(fmtInput()); // purchase date and time, today by default
   const [cat, setCat] = useState('phone');           // 'phone' | 'accessory'
   const [sub, setSub] = useState(DEFAULT_SUB);      // accessory sub category
   const [filterCat, setFilterCat] = useState('all'); // 'all' | 'phone' | a sub category name
@@ -62,7 +64,7 @@ export default function InventoryScreen() {
   const isPhone = cat === 'phone';
 
   const clearForm = () => {
-    setF(blank); setSub(DEFAULT_SUB); setRaw(''); setRawOpen(false); setEditId(null); setEditShopId(null);
+    setF(blank); setPdate(fmtInput()); setSub(DEFAULT_SUB); setRaw(''); setRawOpen(false); setEditId(null); setEditShopId(null);
   };
 
   const startEdit = i => {
@@ -71,6 +73,7 @@ export default function InventoryScreen() {
     setRaw('');
     setCat(i.category === 'accessory' ? 'accessory' : 'phone');
     setSub(i.subcategory || DEFAULT_SUB);
+    setPdate(fmtInput(new Date(i.purchase_date || i.added_on || Date.now())));
     setF({
       name: i.name || '', brand: i.brand || '', color: i.color || '', ram: i.ram || '', storage: i.storage || '',
       mrp: i.mrp ? String(i.mrp) : '', hsn: i.hsn || '8517', gst_rate: String(i.gst_rate ?? 18),
@@ -131,6 +134,8 @@ export default function InventoryScreen() {
 
   const save = async () => {
     if (!formShop) return Alert.alert('Choose a shop first');
+    const pIso = parseInput(pdate);
+    if (!pIso) return Alert.alert('Check the purchase date', 'Use the format YYYY-MM-DD HH:mm, for example 2026-11-30 14:30. Tap Now for the current time.');
     if (!f.name.trim() || !f.price) return Alert.alert(isPhone ? 'Enter the model name and selling price' : 'Enter the item name and selling price');
     const i1 = isPhone ? f.imei.trim() : '', i2 = isPhone ? f.imei2.trim() : '';
     if (i1 && i1 === i2) return Alert.alert('IMEI 1 and IMEI 2 are the same', 'Scan or type the second IMEI.');
@@ -152,18 +157,18 @@ export default function InventoryScreen() {
         if (isPhone) { status = cur?.status === 'sold' ? 'sold' : 'in_stock'; qty = status === 'sold' ? 0 : 1; }
         else { const n = parseInt(f.qty, 10); qty = Number.isNaN(n) ? 1 : Math.max(0, n); status = qty > 0 ? 'in_stock' : 'sold'; }
         await d.runAsync(
-          'UPDATE inventory SET name=?,hsn=?,gst_rate=?,imei=?,imei2=?,serial=?,cost=?,price=?,brand=?,color=?,ram=?,mrp=?,shop_id=?,storage=?,category=?,subcategory=?,qty=?,status=? WHERE id=?',
-          [...base, ...extra, qty, status, editId]);
+          'UPDATE inventory SET name=?,hsn=?,gst_rate=?,imei=?,imei2=?,serial=?,cost=?,price=?,brand=?,color=?,ram=?,mrp=?,shop_id=?,storage=?,category=?,subcategory=?,qty=?,status=?,purchase_date=? WHERE id=?',
+          [...base, ...extra, qty, status, pIso, editId]);
         clearForm(); load();
         Alert.alert('Item updated');
       } else {
         const qty = isPhone ? 1 : Math.max(1, parseInt(f.qty, 10) || 1);
         await d.runAsync(
-          'INSERT INTO inventory(name,hsn,gst_rate,imei,imei2,serial,cost,price,brand,color,ram,mrp,shop_id,storage,category,subcategory,qty,added_on) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-          [...base, ...extra, qty, new Date().toISOString()]);
+          'INSERT INTO inventory(name,hsn,gst_rate,imei,imei2,serial,cost,price,brand,color,ram,mrp,shop_id,storage,category,subcategory,qty,added_on,purchase_date) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+          [...base, ...extra, qty, pIso, pIso]);
         // keep the model details for the next unit; IMEIs, serial and prices are entered fresh
         setF({ ...blank, name: f.name, brand: f.brand, color: f.color, ram: f.ram, storage: f.storage, mrp: f.mrp, hsn: f.hsn, gst_rate: f.gst_rate });
-        setRaw('');
+        setRaw(''); setPdate(fmtInput());
         load();
       }
     } catch (e) {
@@ -207,6 +212,7 @@ export default function InventoryScreen() {
                   </ScrollView>
                 </View>
               )}
+              <DateTimeField label="Purchase date and time" value={pdate} onChange={setPdate} />
               <Field label={isPhone ? 'Model name' : 'Item name'} value={f.name} onChangeText={set('name')} />
               <View style={s.row}>
                 <Field style={{ flex: 1, marginRight: 8 }} label="Brand" value={f.brand} onChangeText={set('brand')} />
@@ -293,7 +299,7 @@ export default function InventoryScreen() {
             {!!i.imei2 && <Text style={s.mute}>IMEI 2 {i.imei2}</Text>}
             {!!i.serial && <Text style={s.mute}>S/N {i.serial}</Text>}
             <Text style={s.mute}>
-              Price {i.price}{i.mrp ? ` · MRP ${i.mrp}` : ''} · GST {i.gst_rate}% · {i.status === 'sold' ? 'Sold' : `${i.qty} in stock`}
+              Purchased {fmtShow(i.purchase_date || i.added_on)}{'\n'}Price {i.price}{i.mrp ? ` · MRP ${i.mrp}` : ''} · GST {i.gst_rate}% · {i.status === 'sold' ? 'Sold' : `${i.qty} in stock`}
             </Text>
             <View style={[s.row, { marginTop: 8 }]}>
               <Btn title="Edit" kind="ghost" onPress={() => startEdit(i)} style={{ flex: 1, marginRight: 8, paddingVertical: 7 }} />

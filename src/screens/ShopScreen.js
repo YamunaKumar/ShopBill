@@ -22,14 +22,19 @@ export default function ShopScreen({ onChanged }) {
   const save = async () => {
     const g = (f.gstin || '').toUpperCase().trim();
     if (!f.name.trim()) return Alert.alert('Shop name is required');
-    if (g && !GSTIN.test(g)) return Alert.alert('Check the GST number', 'It should be 15 characters, like 33ABCDE1234F1Z5.');
+    if (!g) return Alert.alert('GST number is required', 'Every shop must have its own GST number (GSTIN).');
+    if (!GSTIN.test(g)) return Alert.alert('Check the GST number', 'It should be 15 characters, like 33ABCDE1234F1Z5.');
     const d = await db();
+    const same = await d.getFirstAsync('SELECT name FROM shops WHERE gstin=? AND id<>?', [g, f.id]);
+    if (same) return Alert.alert('GST number already used', `"${same.name}" already has this GST number. Each shop needs a different one.`);
     await d.runAsync('UPDATE shops SET name=?,address=?,phone=?,gstin=?,state_code=?,prefix=?,terms=? WHERE id=?',
-      [f.name.trim(), f.address, f.phone, g, f.state_code, f.prefix, f.terms, f.id]);
+      [f.name.trim(), f.address, f.phone, g, g.slice(0, 2), f.prefix, f.terms, f.id]);
     await load(); onChanged?.(); Alert.alert('Shop details saved');
   };
   const activate = async id => {
     const d = await db();
+    const t = await d.getFirstAsync('SELECT gstin FROM shops WHERE id=?', [id]);
+    if (!t || !t.gstin) return Alert.alert('Save the GST number first', 'A shop needs a GST number before it can be used for billing.');
     await d.runAsync('UPDATE shops SET active=CASE WHEN id=? THEN 1 ELSE 0 END', [id]);
     await load(); onChanged?.();
   };
@@ -55,7 +60,7 @@ export default function ShopScreen({ onChanged }) {
         <Field label="Shop name" value={f.name} onChangeText={set('name')} />
         <Field label="Address" value={f.address} onChangeText={set('address')} multiline />
         <Field label="Phone / email" value={f.phone} onChangeText={set('phone')} />
-        <Field label="GST number (GSTIN)" value={f.gstin} onChangeText={set('gstin')} autoCapitalize="characters" maxLength={15} />
+        <Field label="GST number (GSTIN) - required, unique" value={f.gstin} onChangeText={set('gstin')} autoCapitalize="characters" maxLength={15} />
         <Field label="State code (first 2 digits of GSTIN)" value={f.state_code} onChangeText={set('state_code')} keyboardType="number-pad" maxLength={2} />
         <Field label="Invoice prefix" value={f.prefix} onChangeText={set('prefix')} autoCapitalize="characters" />
         <Field label="Terms printed on invoice" value={f.terms} onChangeText={set('terms')} multiline />

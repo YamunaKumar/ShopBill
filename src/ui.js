@@ -9,6 +9,18 @@ export const Field = ({ label, style, ...p }) => (
     <TextInput style={s.input} placeholderTextColor="#9AA5A0" {...p} />
   </View>
 );
+// Date and time typed as YYYY-MM-DD HH:mm, with a Now button.
+export const DateTimeField = ({ label, value, onChange, style }) => (
+  <View style={[{ marginBottom: 10 }, style]}>
+    <Text style={s.label}>{label}</Text>
+    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+      <TextInput style={[s.input, { flex: 1, marginRight: 8 }]} value={value} onChangeText={onChange} placeholder="YYYY-MM-DD HH:mm" placeholderTextColor="#9AA5A0" />
+      <TouchableOpacity onPress={() => onChange(require('./dt').fmtInput())} style={{ paddingVertical: 9, paddingHorizontal: 14, borderWidth: 1, borderColor: C.main, borderRadius: 6 }}>
+        <Text style={{ color: C.main, fontWeight: '600' }}>Now</Text>
+      </TouchableOpacity>
+    </View>
+  </View>
+);
 export const Btn = ({ title, onPress, kind = 'main', style, disabled }) => (
   <TouchableOpacity disabled={disabled} onPress={onPress}
     style={[s.btn, kind === 'ghost' && s.ghost, kind === 'danger' && { backgroundColor: C.warn }, disabled && { opacity: 0.4 }, style]}>

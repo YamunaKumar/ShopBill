@@ -28,6 +28,12 @@ async function init() {
       pay_mode TEXT, inter_state INTEGER, shop_json TEXT, customer_json TEXT);
     CREATE TABLE IF NOT EXISTS invoice_lines(id INTEGER PRIMARY KEY, invoice_id INTEGER, inventory_id INTEGER, name TEXT,
       imei TEXT, serial TEXT, hsn TEXT, gst_rate REAL, qty INTEGER, price REAL, imei2 TEXT);
+    CREATE TABLE IF NOT EXISTS suppliers(id INTEGER PRIMARY KEY, name TEXT, gstin TEXT UNIQUE, address TEXT, phone TEXT, state_code TEXT);
+    CREATE TABLE IF NOT EXISTS purchases(id INTEGER PRIMARY KEY, shop_id INTEGER, supplier_id INTEGER, invoice_no TEXT, irn TEXT,
+      purchase_date TEXT, gross REAL, taxable REAL, cgst REAL, sgst REAL, igst REAL, round_off REAL, total REAL, inter_state INTEGER,
+      created_on TEXT, UNIQUE(supplier_id, invoice_no));
+    CREATE TABLE IF NOT EXISTS purchase_lines(id INTEGER PRIMARY KEY, purchase_id INTEGER, inventory_id INTEGER, name TEXT, category TEXT,
+      subcategory TEXT, hsn TEXT, gst_rate REAL, qty INTEGER, rate REAL, imei TEXT, imei2 TEXT);
   `);
   const n = await d.getFirstAsync('SELECT COUNT(*) c FROM shops');
   if (!n.c) await d.runAsync(
@@ -37,11 +43,12 @@ async function init() {
     const have = (await d.getAllAsync(`PRAGMA table_info(${table})`)).map(c => c.name);
     for (const [name, type] of wanted) if (!have.includes(name)) await d.execAsync(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
   };
-  await addCols('inventory', [['brand', 'TEXT'], ['color', 'TEXT'], ['exp_date', 'TEXT'], ['mrp', 'REAL'], ['imei2', 'TEXT'], ['shop_id', 'INTEGER'], ['ram', 'TEXT'], ['storage', 'TEXT'], ['category', 'TEXT'], ['subcategory', 'TEXT']]);
+  await addCols('inventory', [['brand', 'TEXT'], ['color', 'TEXT'], ['exp_date', 'TEXT'], ['mrp', 'REAL'], ['imei2', 'TEXT'], ['shop_id', 'INTEGER'], ['ram', 'TEXT'], ['storage', 'TEXT'], ['category', 'TEXT'], ['subcategory', 'TEXT'], ['purchase_date', 'TEXT']]);
   await addCols('invoice_lines', [['imei2', 'TEXT']]);
   await d.execAsync("CREATE UNIQUE INDEX IF NOT EXISTS ux_imei2 ON inventory(imei2) WHERE imei2 IS NOT NULL AND imei2 <> ''");
   // stock added before categories existed is phones
   await d.runAsync("UPDATE inventory SET category='phone' WHERE category IS NULL OR category=''");
+  await d.runAsync('UPDATE inventory SET purchase_date=added_on WHERE purchase_date IS NULL');
   // stock added before shops were recorded belongs to the default shop
   await d.runAsync(
     'UPDATE inventory SET shop_id=COALESCE((SELECT id FROM shops WHERE active=1 ORDER BY id LIMIT 1),(SELECT MIN(id) FROM shops)) WHERE shop_id IS NULL');
@@ -107,6 +114,63 @@ export async function createInvoice({ shop: shopArg, customer, lines, discountTy
         [id, l.inv.id, l.inv.name, l.inv.imei, l.inv.serial, l.inv.hsn, l.inv.gst_rate, l.qty, l.price, l.inv.imei2 ?? null]);
       await d.runAsync(
         "UPDATE inventory SET qty=qty-?, status=CASE WHEN qty-?<=0 THEN 'sold' ELSE 'in_stock' END WHERE id=?", [l.qty, l.qty, l.inv.id]);
+    }
+  });
+  return id;
+}
+
+// A supplier (purchase) invoice. lines: [{category, subcategory, name, brand, color, storage, ram, imei, imei2, serial, hsn, gst_rate, qty, rate, price}]
+// rate is the supplier's rate including tax. Every line is added to stock under the shop, with the purchase date on the stock item.
+export async function createPurchase({ shop: shopArg, supplier, invoiceNo, irn, purchaseDate, invoiceTotal, lines }) {
+  const d = await db();
+  let id, number;
+  await d.withTransactionAsync(async () => {
+    const shop = await d.getFirstAsync('SELECT * FROM shops WHERE id=?', [shopArg.id]);
+    if (!shop || !shop.gstin) throw new Error('This shop has no GST number. Add it under Shop first.');
+    const g = supplier.gstin.toUpperCase().trim();
+    if (g === shop.gstin) throw new Error('The supplier GSTIN is the same as your shop GSTIN.');
+    const sc = g.slice(0, 2);
+    let sup = await d.getFirstAsync('SELECT id FROM suppliers WHERE gstin=?', [g]);
+    if (sup) {
+      await d.runAsync('UPDATE suppliers SET name=?,address=?,phone=?,state_code=? WHERE id=?', [supplier.name, supplier.address, supplier.phone, sc, sup.id]);
+    } else {
+      sup = { id: (await d.runAsync('INSERT INTO suppliers(name,gstin,address,phone,state_code) VALUES(?,?,?,?,?)', [supplier.name, g, supplier.address, supplier.phone, sc])).lastInsertRowId };
+    }
+    const dup = await d.getFirstAsync('SELECT id FROM purchases WHERE supplier_id=? AND invoice_no=?', [sup.id, invoiceNo]);
+    if (dup) throw new Error(`Invoice ${invoiceNo} from this supplier is already entered.`);
+    const inter = sc !== String(shop.gstin).slice(0, 2);
+    let gross = 0, taxable = 0;
+    for (const l of lines) {
+      const net = l.rate * l.qty; gross += net; taxable += net / (1 + (l.gst_rate || 0) / 100);
+    }
+    const total = Math.round(gross), tax = gross - taxable;
+    const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
+    if (invoiceTotal && Math.abs(invoiceTotal - total) > 1) throw new Error(`The lines add up to Rs. ${total}, but the invoice total is Rs. ${invoiceTotal}. Check the rates and quantities.`);
+    id = (await d.runAsync(
+      `INSERT INTO purchases(shop_id,supplier_id,invoice_no,irn,purchase_date,gross,taxable,cgst,sgst,igst,round_off,total,inter_state,created_on)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [shop.id, sup.id, invoiceNo, irn || null, purchaseDate, r2(gross), r2(taxable), inter ? 0 : r2(tax / 2), inter ? 0 : r2(tax / 2), inter ? r2(tax) : 0,
+       r2(total - gross), total, inter ? 1 : 0, new Date().toISOString()])).lastInsertRowId;
+    for (const l of lines) {
+      const phone = l.category === 'phone';
+      if (phone) {
+        const ids = [l.imei, l.imei2].filter(Boolean);
+        if (ids.length) {
+          const ph = ids.map(() => '?').join(',');
+          const x = await d.getFirstAsync(`SELECT name FROM inventory WHERE imei IN (${ph}) OR imei2 IN (${ph})`, [...ids, ...ids]);
+          if (x) throw new Error(`IMEI ${ids.join(' / ')} is already in stock ("${x.name}").`);
+        }
+      }
+      const qty = phone ? 1 : l.qty;
+      const inv = await d.runAsync(
+        `INSERT INTO inventory(name,hsn,gst_rate,imei,imei2,serial,cost,price,qty,added_on,purchase_date,brand,color,ram,storage,mrp,shop_id,category,subcategory)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [l.name, l.hsn, l.gst_rate, phone ? (l.imei || null) : null, phone ? (l.imei2 || null) : null, phone ? (l.serial || null) : null,
+         l.rate, l.price || 0, qty, purchaseDate, purchaseDate, l.brand || null, l.color || null, phone ? (l.ram || null) : null,
+         phone ? (l.storage || null) : null, l.price || null, shop.id, l.category, phone ? null : l.subcategory]);
+      await d.runAsync(
+        'INSERT INTO purchase_lines(purchase_id,inventory_id,name,category,subcategory,hsn,gst_rate,qty,rate,imei,imei2) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+        [id, inv.lastInsertRowId, l.name, l.category, phone ? null : l.subcategory, l.hsn, l.gst_rate, qty, l.rate, phone ? (l.imei || null) : null, phone ? (l.imei2 || null) : null]);
     }
   });
   return id;
