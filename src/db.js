@@ -1,3 +1,4 @@
+import { HSN_SEED, BRAND_SEED } from './seed';
 import { open } from '@op-engineering/op-sqlite';
 import { calc } from './invoice';
 
@@ -28,6 +29,10 @@ async function init() {
       pay_mode TEXT, inter_state INTEGER, shop_json TEXT, customer_json TEXT);
     CREATE TABLE IF NOT EXISTS invoice_lines(id INTEGER PRIMARY KEY, invoice_id INTEGER, inventory_id INTEGER, name TEXT,
       imei TEXT, serial TEXT, hsn TEXT, gst_rate REAL, qty INTEGER, price REAL, imei2 TEXT);
+    CREATE TABLE IF NOT EXISTS hsn_master(id INTEGER PRIMARY KEY, item_type TEXT UNIQUE, category TEXT, hsn4 TEXT, hsn_detail TEXT, gst_rate REAL, notes TEXT);
+    CREATE TABLE IF NOT EXISTS brands(id INTEGER PRIMARY KEY, brand TEXT UNIQUE, manufacturer TEXT, country TEXT, category TEXT);
+    CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY, ean TEXT, article_no TEXT, model TEXT, category TEXT, subcategory TEXT, brand TEXT,
+      manufacturer TEXT, hsn TEXT, gst_rate REAL, ram TEXT, storage TEXT, color TEXT, created_on TEXT);
     CREATE TABLE IF NOT EXISTS suppliers(id INTEGER PRIMARY KEY, name TEXT, gstin TEXT UNIQUE, address TEXT, phone TEXT, state_code TEXT);
     CREATE TABLE IF NOT EXISTS purchases(id INTEGER PRIMARY KEY, shop_id INTEGER, supplier_id INTEGER, invoice_no TEXT, irn TEXT,
       purchase_date TEXT, gross REAL, taxable REAL, cgst REAL, sgst REAL, igst REAL, round_off REAL, total REAL, inter_state INTEGER,
@@ -43,11 +48,38 @@ async function init() {
     const have = (await d.getAllAsync(`PRAGMA table_info(${table})`)).map(c => c.name);
     for (const [name, type] of wanted) if (!have.includes(name)) await d.execAsync(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
   };
-  await addCols('inventory', [['brand', 'TEXT'], ['color', 'TEXT'], ['exp_date', 'TEXT'], ['mrp', 'REAL'], ['imei2', 'TEXT'], ['shop_id', 'INTEGER'], ['ram', 'TEXT'], ['storage', 'TEXT'], ['category', 'TEXT'], ['subcategory', 'TEXT'], ['purchase_date', 'TEXT']]);
+  await addCols('inventory', [['brand', 'TEXT'], ['color', 'TEXT'], ['exp_date', 'TEXT'], ['mrp', 'REAL'], ['imei2', 'TEXT'], ['shop_id', 'INTEGER'], ['ram', 'TEXT'], ['storage', 'TEXT'], ['category', 'TEXT'], ['subcategory', 'TEXT'], ['purchase_date', 'TEXT'], ['product_id', 'INTEGER']]);
   await addCols('invoice_lines', [['imei2', 'TEXT']]);
+  await addCols('purchase_lines', [['disc', 'REAL']]);
+  // A product is one HSN + one barcode (EAN / Article No.). Older databases had the barcode alone as the unique key:
+  // rebuild that table once (same ids, so stock keeps its link to the product), then index HSN + EAN as unique.
+  const pSql = (await d.getFirstAsync("SELECT sql FROM sqlite_master WHERE type='table' AND name='products'"))?.sql || '';
+  if (/ean\s+TEXT\s+UNIQUE/i.test(pSql)) {
+    await d.withTransactionAsync(async () => {
+      await d.execAsync(`CREATE TABLE products_new(id INTEGER PRIMARY KEY, ean TEXT, article_no TEXT, model TEXT, category TEXT, subcategory TEXT,
+        brand TEXT, manufacturer TEXT, hsn TEXT, gst_rate REAL, ram TEXT, storage TEXT, color TEXT, created_on TEXT)`);
+      await d.execAsync(`INSERT INTO products_new(id,ean,model,category,subcategory,brand,manufacturer,hsn,gst_rate,ram,storage,color,created_on)
+        SELECT id,ean,model,category,subcategory,brand,manufacturer,hsn,gst_rate,ram,storage,color,created_on FROM products`);
+      await d.execAsync('DROP TABLE products');
+      await d.execAsync('ALTER TABLE products_new RENAME TO products');
+    });
+  }
+  await addCols('products', [['article_no', 'TEXT']]);
+  await d.execAsync("CREATE UNIQUE INDEX IF NOT EXISTS ux_product_hsn_ean ON products(hsn, ean) WHERE ean IS NOT NULL AND ean <> ''");
+  // TVs were first saved as accessories of type "TV": they are their own category now
+  await d.runAsync("UPDATE inventory SET category='tv', subcategory=NULL WHERE category='accessory' AND subcategory='TV'");
+  await d.runAsync("UPDATE products SET category='tv', subcategory=NULL WHERE category='accessory' AND subcategory='TV'");
+  await d.runAsync("UPDATE purchase_lines SET category='tv', subcategory=NULL WHERE category='accessory' AND subcategory='TV'");
   await d.execAsync("CREATE UNIQUE INDEX IF NOT EXISTS ux_imei2 ON inventory(imei2) WHERE imei2 IS NOT NULL AND imei2 <> ''");
   // stock added before categories existed is phones
   await d.runAsync("UPDATE inventory SET category='phone' WHERE category IS NULL OR category=''");
+  // starting HSN and Brand lists, loaded once
+  if (!(await d.getFirstAsync('SELECT COUNT(*) c FROM hsn_master')).c) {
+    for (const r of HSN_SEED) await d.runAsync('INSERT INTO hsn_master(item_type,category,hsn4,hsn_detail,gst_rate,notes) VALUES(?,?,?,?,?,?)', r);
+  }
+  if (!(await d.getFirstAsync('SELECT COUNT(*) c FROM brands')).c) {
+    for (const r of BRAND_SEED) await d.runAsync('INSERT INTO brands(brand,manufacturer,country,category) VALUES(?,?,?,?)', r);
+  }
   await d.runAsync('UPDATE inventory SET purchase_date=added_on WHERE purchase_date IS NULL');
   // stock added before shops were recorded belongs to the default shop
   await d.runAsync(
@@ -141,7 +173,7 @@ export async function createPurchase({ shop: shopArg, supplier, invoiceNo, irn, 
     const inter = sc !== String(shop.gstin).slice(0, 2);
     let gross = 0, taxable = 0;
     for (const l of lines) {
-      const net = l.rate * l.qty; gross += net; taxable += net / (1 + (l.gst_rate || 0) / 100);
+      const net = l.rate * l.qty - (l.disc || 0); gross += net; taxable += net / (1 + (l.gst_rate || 0) / 100);
     }
     const total = Math.round(gross), tax = gross - taxable;
     const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -161,17 +193,84 @@ export async function createPurchase({ shop: shopArg, supplier, invoiceNo, irn, 
           if (x) throw new Error(`IMEI ${ids.join(' / ')} is already in stock ("${x.name}").`);
         }
       }
-      const qty = phone ? 1 : l.qty;
+      // a serial number already in stock (re-imported invoice, misread number) is refused
+      if (l.serial) {
+        const sx = await d.getFirstAsync('SELECT name FROM inventory WHERE serial=?', [l.serial]);
+        if (sx) throw new Error(`Serial number ${l.serial} is already in stock ("${sx.name}").`);
+      }
+      const qty = phone || l.category === 'tv' ? 1 : l.qty;
+      const acc = l.category === 'accessory';
+      const pid = l.ean ? await upsertProduct(d, { ean: l.ean, article_no: l.article_no, model: l.name, category: l.category, subcategory: acc ? l.subcategory : null,
+        brand: l.brand, hsn: l.hsn, gst_rate: l.gst_rate, ram: l.ram, storage: l.storage, color: l.color }) : null;
       const inv = await d.runAsync(
-        `INSERT INTO inventory(name,hsn,gst_rate,imei,imei2,serial,cost,price,qty,added_on,purchase_date,brand,color,ram,storage,mrp,shop_id,category,subcategory)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        [l.name, l.hsn, l.gst_rate, phone ? (l.imei || null) : null, phone ? (l.imei2 || null) : null, phone ? (l.serial || null) : null,
-         l.rate, l.price || 0, qty, purchaseDate, purchaseDate, l.brand || null, l.color || null, phone ? (l.ram || null) : null,
-         phone ? (l.storage || null) : null, l.price || null, shop.id, l.category, phone ? null : l.subcategory]);
+        `INSERT INTO inventory(name,hsn,gst_rate,imei,imei2,serial,cost,price,qty,added_on,purchase_date,brand,color,ram,storage,mrp,shop_id,category,subcategory,product_id)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [l.name, l.hsn, l.gst_rate, phone ? (l.imei || null) : null, phone ? (l.imei2 || null) : null, l.serial || null,
+         (l.rate * qty - (l.disc || 0)) / qty, l.price || 0, qty, purchaseDate, purchaseDate, l.brand || null, l.color || null, phone ? (l.ram || null) : null,
+         phone ? (l.storage || null) : null, l.price || null, shop.id, l.category, acc ? l.subcategory : null, pid]);
       await d.runAsync(
-        'INSERT INTO purchase_lines(purchase_id,inventory_id,name,category,subcategory,hsn,gst_rate,qty,rate,imei,imei2) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-        [id, inv.lastInsertRowId, l.name, l.category, phone ? null : l.subcategory, l.hsn, l.gst_rate, qty, l.rate, phone ? (l.imei || null) : null, phone ? (l.imei2 || null) : null]);
+        'INSERT INTO purchase_lines(purchase_id,inventory_id,name,category,subcategory,hsn,gst_rate,qty,rate,imei,imei2,disc) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+        [id, inv.lastInsertRowId, l.name, l.category, phone ? null : l.subcategory, l.hsn, l.gst_rate, qty, l.rate, phone ? (l.imei || null) : null, phone ? (l.imei2 || null) : null, l.disc || 0]);
     }
   });
   return id;
+}
+
+// ---- Product master: one row per HSN + barcode (EAN / Article No.): model, brand, manufacturer, category, GST ----
+// By barcode alone (Stock / invoice scan): the most recently added product with that EAN.
+export const findProductByEan = async ean => (await db()).getFirstAsync('SELECT * FROM products WHERE ean=? ORDER BY id DESC', [ean]);
+export const allProducts = async () => (await db()).getAllAsync('SELECT * FROM products');
+
+// Add a product from the supplier invoice page (an invoice line that is not in the Products list yet).
+// Not added twice: the same HSN with the same EAN or Article No. (or, with no barcode, the same model) is the same product.
+export async function addProduct(p) {
+  const d = await db();
+  const ean = (p.ean || '').trim(), art = (p.article_no || '').trim();
+  const dup = await d.getFirstAsync(
+    `SELECT id FROM products WHERE hsn=? AND ((?<>'' AND ean=?) OR (?<>'' AND article_no=?)
+       OR (?='' AND ?='' AND COALESCE(ean,'')='' AND COALESCE(article_no,'')='' AND model=?))`,
+    [p.hsn, ean, ean, art, art, ean, art, p.model]);
+  if (dup) {
+    await d.runAsync('UPDATE products SET brand=?, category=?, subcategory=? WHERE id=?', [p.brand || null, p.category, p.subcategory || null, dup.id]);
+    return dup.id;
+  }
+  const manufacturer = await findManufacturer(p.brand);
+  return (await d.runAsync(
+    'INSERT INTO products(ean,article_no,model,category,subcategory,brand,manufacturer,hsn,gst_rate,created_on) VALUES(?,?,?,?,?,?,?,?,?,?)',
+    [ean || null, art || null, p.model, p.category, p.category === 'accessory' ? (p.subcategory || null) : null, p.brand || null, manufacturer,
+     p.hsn, Number(p.gst_rate) || 0, new Date().toISOString()])).lastInsertRowId;
+}
+
+// "Xiaomi / Redmi / POCO" matches Xiaomi, Redmi or POCO
+export async function findManufacturer(brand) {
+  const b = (brand || '').trim().toLowerCase();
+  if (!b) return null;
+  const rows = await (await db()).getAllAsync('SELECT brand, manufacturer FROM brands');
+  const hit = rows.find(r => r.brand.toLowerCase().split('/').map(x => x.trim()).includes(b) || r.brand.toLowerCase() === b);
+  return hit ? hit.manufacturer : null;
+}
+
+// HSN and GST % for an item type; the detailed HSN is used when the list has one
+export async function hsnForType(itemType) {
+  if (!itemType) return null;
+  const r = await (await db()).getFirstAsync('SELECT * FROM hsn_master WHERE item_type=?', [itemType]);
+  return r ? { hsn: r.hsn_detail || r.hsn4, gst_rate: r.gst_rate } : null;
+}
+
+// Create or update the product for an EAN and return its id. d is the open database (works inside a transaction).
+export async function upsertProduct(d, p) {
+  const bRows = await d.getAllAsync('SELECT brand, manufacturer FROM brands');
+  const b = (p.brand || '').trim().toLowerCase();
+  const hit = bRows.find(r => r.brand.toLowerCase().split('/').map(x => x.trim()).includes(b) || r.brand.toLowerCase() === b);
+  const manufacturer = hit ? hit.manufacturer : (p.manufacturer || null);
+  const vals = [p.model, p.category, p.subcategory || null, p.brand || null, manufacturer, p.hsn, Number(p.gst_rate) || 0, p.ram || null, p.storage || null, p.color || null];
+  // the same HSN and the same barcode is the same product; a different HSN or barcode is another product
+  const ex = await d.getFirstAsync('SELECT id, article_no FROM products WHERE hsn=? AND ean=?', [p.hsn, p.ean]);
+  if (ex) {
+    await d.runAsync('UPDATE products SET model=?,category=?,subcategory=?,brand=?,manufacturer=?,hsn=?,gst_rate=?,ram=?,storage=?,color=?,article_no=? WHERE id=?',
+      [...vals, p.article_no || ex.article_no || null, ex.id]);
+    return ex.id;
+  }
+  return (await d.runAsync('INSERT INTO products(model,category,subcategory,brand,manufacturer,hsn,gst_rate,ram,storage,color,ean,article_no,created_on) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    [...vals, p.ean, p.article_no || null, new Date().toISOString()])).lastInsertRowId;
 }

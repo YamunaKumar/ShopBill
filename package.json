@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@op-engineering/op-sqlite": "11.4.9",
+    "@react-native-documents/picker": "^10.1.7",
     "@react-native-ml-kit/text-recognition": "^2.0.0",
     "@react-navigation/bottom-tabs": "^6.6.1",
     "@react-navigation/native": "^6.1.18",

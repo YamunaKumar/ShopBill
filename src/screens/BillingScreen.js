@@ -106,13 +106,14 @@ export default function BillingScreen() {
         {hits.map(h => (
           <TouchableOpacity key={h.id} onPress={() => addItem(h)} style={{ paddingVertical: 8, borderBottomWidth: 1, borderColor: C.line }}>
             <Text style={{ color: C.ink }}>{h.name}</Text>
-            <Text style={s.mute}>{[h.category === 'accessory' ? h.subcategory : '', h.color, h.storage, h.ram].filter(Boolean).join(' · ')}{h.color || h.ram || h.storage || h.category === 'accessory' ? ' · ' : ''}{h.imei ? `IMEI ${h.imei}${h.imei2 ? ` / ${h.imei2}` : ''}` : `${h.qty} in stock`} · {money(h.price)}</Text>
+            <Text style={s.mute}>{[h.category === 'accessory' ? h.subcategory : '', h.color, h.storage, h.ram].filter(Boolean).join(' · ')}{h.color || h.ram || h.storage || h.category === 'accessory' ? ' · ' : ''}{h.imei ? `IMEI ${h.imei}${h.imei2 ? ` / ${h.imei2}` : ''}` : h.category === 'tv' && h.serial ? `TV · S/N ${h.serial}` : `${h.qty} in stock`} · {money(h.price)}</Text>
           </TouchableOpacity>))}
         {lines.map((l, i) => (
           <View key={l.inv.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderColor: C.line }}>
             <Text style={{ fontWeight: '600', color: C.ink }}>{l.inv.name}</Text>
             {l.inv.category === 'accessory' && <Text style={s.mute}>{l.inv.subcategory || 'Accessory'} · {l.inv.qty} in stock</Text>}
             {!!l.inv.imei && <Text style={s.mute}>IMEI {l.inv.imei}{l.inv.imei2 ? ` / ${l.inv.imei2}` : ''}{l.inv.serial ? ` · S/N ${l.inv.serial}` : ''}</Text>}
+            {!l.inv.imei && !!l.inv.serial && <Text style={s.mute}>{l.inv.category === 'tv' ? 'TV · ' : ''}S/N {l.inv.serial}</Text>}
             <View style={[s.row, { marginTop: 6 }]}>
               {l.inv.category === 'accessory' ? (
                 <View style={s.row}>

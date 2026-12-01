@@ -8,10 +8,8 @@ import PurchaseScreen from './PurchaseScreen';
 
 const TYPES = [{ id: 'customer', label: 'Customer invoices' }, { id: 'supplier', label: 'Supplier invoices' }];
 
-// Opened from the menu as Invoices > Customer or Invoices > Supplier ({ type } param).
-export default function InvoicesScreen({ navigation, route }) {
-  const type = route.params?.type === 'supplier' ? 'supplier' : 'customer';
-  const setType = t => navigation.setParams({ type: t });
+export default function InvoicesScreen() {
+  const [type, setType] = useState('customer');
   const [list, setList] = useState([]);
   useFocusEffect(useCallback(() => {
     db().then(d => d.getAllAsync(
@@ -22,7 +20,7 @@ export default function InvoicesScreen({ navigation, route }) {
       <Segmented value={type} options={TYPES} onSelect={setType} />
       {type === 'supplier' ? <PurchaseScreen /> : (
         <FlatList data={list} keyExtractor={i => String(i.id)}
-          ListEmptyComponent={<Text style={s.mute}>No customer invoices yet. Create one from New bill in the menu.</Text>}
+          ListEmptyComponent={<Text style={s.mute}>No customer invoices yet. Create one from the Bill menu.</Text>}
           renderItem={({ item: i }) => (
             <Card>
               <Text style={{ fontWeight: '600', color: C.ink }}>{i.number} · Rs. {money(i.total)}</Text>
