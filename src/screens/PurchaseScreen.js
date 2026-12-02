@@ -1,11 +1,12 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { ScrollView, Text, TextInput, TouchableOpacity, View, Alert } from 'react-native';
+import { ScrollView, Text, TouchableOpacity, View, Alert } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { db, addFee, addProduct, allCategories, createPurchase, findProductByEan, findManufacturer, hsnForType, saveCategory } from '../db';
 import { fmtInput, fmtShow, parseInput } from '../dt';
 import { money } from '../invoice';
 import { CATEGORIES, DEFAULT_SUB, NEW_ITEM_CATEGORIES, OTHER, OTHER_SUBS, RAM_OPTIONS, STORAGE_OPTIONS, SUBCATS, catLabel, isUnit, itemTypeOf, validEan } from '../catalog';
 import CategoryPopup from '../CategoryPopup';
+import ImportGroup from '../ImportGroup';
 import Scanner from '../Scanner';
 import ShopPicker from '../ShopPicker';
 import { pickPdf, readInvoiceRows, parseInvoiceRows } from '../pdfImport';
@@ -15,6 +16,10 @@ import { Btn, Card, Chip, DateTimeField, Field, H, Segmented, s, C } from '../ui
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/;
 const blankLine = { ean: '', category: 'phone', subcategory: DEFAULT_SUB, name: '', brand: '', color: '', storage: '', ram: '', imei: '', imei2: '', serial: '',
   hsn: '85171300', gst_rate: '18', rate: '', disc: '', price: '', mrp: '', qty: '1' };
+// every invoice row gets its own id (kept when rows are removed or edited) and a group: the description and EAN
+// as printed on the invoice. Rows of the same group are listed together and edited on one screen.
+let uidSeq = 0;
+const withIds = r => ({ ...r, uid: ++uidSeq, group: r.group || `${r.name}|${r.ean || ''}` });
 const blankHead = { supplierName: '', gstin: '', address: '', phone: '', invoiceNo: '', irn: '', total: '' };
 
 // Supplier (purchase) invoices. The purchase date is the main date of the invoice and becomes the purchase date of every stock item.
@@ -43,6 +48,8 @@ export default function PurchaseScreen() {
   const [savingProds, setSavingProds] = useState(false);
   const [customCats, setCustomCats] = useState([]); // categories the shop added (Smart Watch...)
   const [catFor, setCatFor] = useState(null); // index of the new item whose category popup is open
+  const [confirmed, setConfirmed] = useState(false); // imported invoice: seller and shop checked (step 1)
+  const [openGroup, setOpenGroup] = useState(null); // the group of items being edited
   const lastRows = useRef(null); // what was read from the PDF, to read it again after products are added
   const hsnFix = useRef({}); // HSNs corrected in "Add product details": { lineKey: hsn }
 
@@ -110,9 +117,9 @@ export default function PurchaseScreen() {
 
   const pushLine = () => {
     const rate = Number(ln.rate), qty = oneEach ? 1 : parseInt(ln.qty, 10), i1 = ln.imei.trim(), i2 = ln.imei2.trim();
-    setRows(r => [...r, { ...ln, name: ln.name.trim(), rate, qty, imei: i1, imei2: i2, serial: ln.serial.trim(),
+    setRows(r => [...r, withIds({ ...ln, name: ln.name.trim(), rate, qty, imei: i1, imei2: i2, serial: ln.serial.trim(),
       subcategory: ln.category === 'accessory' ? ln.subcategory : null, gst_rate: Number(ln.gst_rate) || 0, price: String(Number(ln.price) || rate),
-      priceTyped: true, mrp: ln.mrp || '', disc: Number(ln.disc) || 0 }]);
+      priceTyped: true, mrp: ln.mrp || String(rate), disc: Number(ln.disc) || 0 })]);
     setLn({ ...blankLine, category: ln.category, subcategory: ln.subcategory, hsn: ln.hsn, gst_rate: ln.gst_rate });
     setEanMsg(''); setFound(null);
   };
@@ -144,7 +151,7 @@ export default function PurchaseScreen() {
 
   const reset = () => {
     setH(blankHead); setRows([]); setLn(blankLine); setPdate(fmtInput()); setImportNote([]); setHideEntry(false); setInvBuyer(null); setImportInfo('');
-    setImported(false); setKnownSup(null); setNewProds([]); lastRows.current = null; hsnFix.current = {}; setAdding(false);
+    setImported(false); setKnownSup(null); setNewProds([]); setConfirmed(false); setOpenGroup(null); lastRows.current = null; hsnFix.current = {}; setAdding(false);
   };
 
   // The invoice's "Bill to" is not one of our shops: add it as a shop (name, GSTIN, address from the invoice) and use it.
@@ -196,8 +203,8 @@ export default function PurchaseScreen() {
     setInvBuyer({ name: r.buyerName, gstin: r.buyerGstin, address: r.buyerAddress });
     setImportInfo([chargeNote, filled.length ? `Barcode added to your Products list from this invoice: ${filled.join('; ')}.` : ''].filter(Boolean).join('\n'));
     // amounts rounded to paise for editing; the total check allows Rs. 1
-    // the selling price starts as the purchase rate (incl. GST); it follows the rate until it is typed
-    setRows(r.lines.map(l => { const rate = String(Math.round(l.rate * 100) / 100); return { ...l, rate, price: l.price ? String(l.price) : rate, mrp: '' }; }));
+    // the selling price and the MRP start as the purchase rate (incl. GST); both can be changed
+    setRows(r.lines.map(l => { const rate = String(Math.round(l.rate * 100) / 100); return withIds({ ...l, rate, price: l.price ? String(l.price) : rate, mrp: rate }); }));
     setNewProds(r.unknown.map(u => ({ ...u, hsnIn: u.hsn, brand: u.brand || '', subcategory: u.subcategory || DEFAULT_SUB,
       otherSub: '', feeName: u.model || '', custom: null, invoiceModel: u.model })));
     setPdate(fmtInput(when));
@@ -215,6 +222,7 @@ export default function PurchaseScreen() {
     setImporting(true);
     try {
       hsnFix.current = {};
+      setConfirmed(false); setOpenGroup(null);
       lastRows.current = await readInvoiceRows(uri);
       await applyImport(lastRows.current);
     } catch (e) {
@@ -269,16 +277,42 @@ export default function PurchaseScreen() {
     setNewProds(x => x.map((p, j) => (j !== i ? p : res.category ? { ...p, category: res.category, custom: null } : { ...p, custom: res.custom })));
   };
   // edit an imported item's amount (rate incl. GST) or selling price before saving
-  const setRowName = i => v => setRows(x => x.map((r, j) => (j === i ? { ...r, name: v } : r)));
-  // the selling price follows the amount until it is typed
-  const setRow = (i, k) => v => setRows(x => x.map((r, j) => {
-    if (j !== i) return r;
-    const val = k === 'qty' ? v.replace(/\D/g, '') : v.replace(/[^\d.]/g, '');
-    if (k === 'rate') return { ...r, rate: val, price: r.priceTyped ? r.price : val };
-    return { ...r, [k]: val, ...(k === 'price' ? { priceTyped: true } : {}) };
-  }));
-  // accessories without a serial number are one stock item with a quantity, which can be changed here
-  const qtyEditable = r => !isUnit(r.category) && !r.serial;
+  // Rows by group (description + EAN printed on the invoice), in invoice order: [[group, [rows]]]
+  const groups = useMemo(() => {
+    const m = new Map();
+    for (const r of rows) { if (!m.has(r.group)) m.set(r.group, []); m.get(r.group).push(r); }
+    return [...m.entries()];
+  }, [rows]);
+  // an item saved on the group screen; the fields ticked there are copied to the other items of its group
+  const saveGroupItem = (uid, row, fields) => setRows(x => {
+    const g = x.find(r => r.uid === uid).group;
+    return x.map(r => {
+      if (r.uid === uid) return row;
+      if (!fields.length || r.group !== g) return r;
+      const n = { ...r };
+      for (const k of fields) n[k] = row[k];
+      if (fields.includes('price')) n.priceTyped = true;
+      else if (fields.includes('rate') && !r.priceTyped) n.price = row.rate; // the selling price follows the amount
+      return n;
+    });
+  });
+  const removeRow = uid => setRows(x => x.filter(r => r.uid !== uid));
+  // Override Information (phones): { uid: { field: value } } for the phones and details ticked in the popup
+  const patchRows = patches => setRows(x => x.map(r => (patches[r.uid] ? { ...r, ...patches[r.uid] } : r)));
+
+  // Step 1 of an imported invoice: the seller and the shop are checked before the items are shown
+  const confirmSellerShop = () => {
+    if (!h.supplierName.trim()) return Alert.alert('Enter the supplier name');
+    if (!GSTIN.test(h.gstin)) return Alert.alert('Check the supplier GST number', 'It should be 15 characters, like 33ABCDE1234F1Z5.');
+    if (!h.invoiceNo.trim()) return Alert.alert('Enter the supplier invoice number');
+    if (!parseInput(pdate)) return Alert.alert('Check the purchase date', 'Use the format YYYY-MM-DD HH:mm, for example 2026-11-30 14:30.');
+    if (invBuyer && invBuyer.gstin) {
+      const own = shops.find(x => x.gstin === invBuyer.gstin);
+      if (!own) return Alert.alert('Shop not found', `None of your shops has GSTIN ${invBuyer.gstin}. Add it with "Add as a new shop", or check the GSTIN under Shop.`);
+      if (!shop || shop.id !== own.id) pick(own.id);
+    }
+    setConfirmed(true);
+  };
 
   const save = async () => {
     if (saving) return;
@@ -364,7 +398,16 @@ export default function PurchaseScreen() {
           <Text style={[s.mute, { marginTop: 4 }]}>Check the items and amounts below, then tap Save supplier invoice.</Text>
         </Card>
       )}
-      <H>Supplier invoice</H>
+      {imported && confirmed ? (
+        <Card style={{ backgroundColor: C.mainSoft }}>
+          <Text style={{ fontWeight: '700', color: C.ink, marginBottom: 4 }}>{'\u2713'} Seller and shop confirmed</Text>
+          <Text style={s.mute}>Seller: {h.supplierName} · GSTIN {h.gstin}</Text>
+          <Text style={s.mute}>Shop: {shop ? `${shop.name} · GSTIN ${shop.gstin}` : '-'}</Text>
+          <Text style={s.mute}>Invoice {h.invoiceNo} · {pdate}{h.total ? ` · Total Rs. ${h.total}` : ''}</Text>
+          <Btn title="Change seller, shop or invoice details" kind="ghost" onPress={() => setConfirmed(false)} style={{ marginTop: 8 }} />
+        </Card>
+      ) : (<>
+      <H>{imported ? 'Step 1: Seller (supplier)' : 'Supplier invoice'}</H>
       {imported && knownSup && h.gstin === knownSup.gstin ? (
         // supplier already saved: shown read-only, like the shop
         <Card>
@@ -394,7 +437,7 @@ export default function PurchaseScreen() {
         const own = shops.find(x => x.gstin && x.gstin === invBuyer.gstin);
         return (
           <View>
-            <H>Bill to on the invoice (our shop)</H>
+            <H>{imported ? 'Step 1: Shop (Bill to on the invoice)' : 'Bill to on the invoice (our shop)'}</H>
             <Card style={own ? null : { backgroundColor: '#FFF4D6', borderColor: '#E8C66A' }}>
               <Text style={{ fontWeight: '700', color: C.ink, fontSize: 16 }}>{own ? own.name : (invBuyer.name || 'Name not read')}</Text>
               <Text style={s.mute}>GSTIN {invBuyer.gstin || 'not read'}</Text>
@@ -410,6 +453,10 @@ export default function PurchaseScreen() {
         );
       })()}
 
+      {imported && <Btn title="Confirm seller and shop" onPress={confirmSellerShop} style={{ marginBottom: 8 }} />}
+      </>)}
+
+      {(!imported || confirmed) && (<>
       {!!newProds.length && (
         // invoice items that are not in the Products list yet: their details are added here, then the PDF is read again
         <View>
@@ -545,38 +592,32 @@ export default function PurchaseScreen() {
         <Field label="Discount on this item (Rs, optional)" value={ln.disc} onChangeText={setL('disc')} keyboardType="decimal-pad" />
         <Btn title="Add item to invoice" onPress={addLine} />
         </>)}
-        {rows.map((r, i) => (
-          <View key={i} style={{ marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderColor: C.line }}>
-            {/* the name the stock item gets: can be changed before saving */}
-            <TextInput style={[s.input, { fontWeight: '600', marginBottom: 4 }]} value={r.name} onChangeText={setRowName(i)} />
-            <Text style={[s.mute, { color: C.main }]}>{catLabel(r.category, r.subcategory)}{r.brand ? ` · ${r.brand}` : ''}{r.known === false ? ' · not in Products yet' : ''}</Text>
-            <Text style={s.mute}>{[r.ean && `EAN ${r.ean}`, r.storage, r.ram && `RAM ${r.ram}`, r.color].filter(Boolean).join(' · ')}{r.imei ? ` IMEI ${r.imei}${r.imei2 ? ` / ${r.imei2}` : ''}` : ''}{r.serial ? ` S/N ${r.serial}` : ''}</Text>
-            {/* amount (rate incl. GST) and selling price can be changed before saving */}
-            <View style={[s.row, { marginTop: 6 }]}>
-              {qtyEditable(r) && (
-                <View style={{ width: 70, marginRight: 8 }}>
-                  <Text style={s.label}>Qty</Text>
-                  <TextInput style={s.input} value={String(r.qty ?? '')} onChangeText={setRow(i, 'qty')} keyboardType="number-pad" />
-                </View>
-              )}
-              <View style={{ flex: 1, marginRight: 8 }}>
-                <Text style={s.label}>Amount incl. GST</Text>
-                <TextInput style={s.input} value={String(r.rate ?? '')} onChangeText={setRow(i, 'rate')} keyboardType="decimal-pad" />
-              </View>
-              <View style={{ flex: 1, marginRight: 8 }}>
-                <Text style={s.label}>Selling price</Text>
-                <TextInput style={s.input} value={String(r.price ?? '')} onChangeText={setRow(i, 'price')} keyboardType="decimal-pad" />
-              </View>
+        {groups.map(([g, rs]) => {
+          const r = rs[0];
+          const units = rs.reduce((n, x) => n + (parseInt(x.qty, 10) || 0), 0);
+          const each = [...new Set(rs.map(x => money(Number(x.rate) || 0)))];
+          const amount = rs.reduce((t2, x) => t2 + (Number(x.qty) || 0) * (Number(x.rate) || 0) - (Number(x.disc) || 0), 0);
+          return (
+            <TouchableOpacity key={g} activeOpacity={0.7} onPress={() => setOpenGroup(g)}
+              style={{ marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderColor: C.line, flexDirection: 'row', alignItems: 'center' }}>
               <View style={{ flex: 1 }}>
-                <Text style={s.label}>MRP</Text>
-                <TextInput style={s.input} value={String(r.mrp ?? '')} onChangeText={setRow(i, 'mrp')} keyboardType="decimal-pad" />
+                <Text style={{ color: C.ink, fontWeight: '600' }}>{r.name}</Text>
+                <Text style={[s.mute, { color: C.main }]}>{catLabel(r.category, r.subcategory)}{r.brand ? ` · ${r.brand}` : ''}{r.known === false ? ' · not in Products yet' : ''}</Text>
+                <Text style={s.mute}>{r.ean ? `EAN ${r.ean}` : 'No EAN'} · {units} unit(s){rs.length > 1 ? ` · ${rs.length} items` : ''}</Text>
+                <Text style={s.mute}>Rs. {each.length === 1 ? `${each[0]} each` : each.join(' / ')} · Total Rs. {money(amount)}</Text>
+                {/* phones whose IMEI is not on the invoice (Product S/No. is the serial number): typed or scanned here */}
+                {r.category === 'phone' && rs.some(x => !(x.imei && x.imei2)) && (
+                  <Text style={{ color: C.warn }}>IMEI pending: {rs.filter(x => !(x.imei && x.imei2)).length} of {rs.length} phone(s). Tap to type or scan.</Text>
+                )}
+                {r.category === 'phone' && (
+                  <Text style={{ color: rs.every(x => x.saved) ? C.main : C.mute }}>Saved {rs.filter(x => x.saved).length} of {rs.length} phone(s)</Text>
+                )}
               </View>
-            </View>
-            <View style={s.row}>
-              <Text style={[s.mute, { flex: 1 }]}>Qty {r.qty} × {money(Number(r.rate) || 0)}{Number(r.disc) ? ` - discount ${money(Number(r.disc))}` : ''} = {money((Number(r.qty) || 0) * (Number(r.rate) || 0) - (Number(r.disc) || 0))}</Text>
-              <Btn title="Remove" kind="ghost" onPress={() => setRows(x => x.filter((_, k) => k !== i))} style={{ paddingVertical: 4 }} />
-            </View>
-          </View>))}
+              <Text style={{ color: C.main, fontSize: 22, marginLeft: 8 }}>{'\u203A'}</Text>
+            </TouchableOpacity>
+          );
+        })}
+        {!!rows.length && <Text style={[s.mute, { marginTop: 8 }]}>Tap an item to see and edit each unit.</Text>}
       </Card>
 
       <Card style={{ backgroundColor: C.mainSoft }}>
@@ -585,7 +626,12 @@ export default function PurchaseScreen() {
         <Text style={{ fontSize: 24, fontWeight: '700', color: C.ink, marginTop: 4 }}>Rs. {money(totals.total)}</Text>
       </Card>
       <Btn title={saving ? 'Saving...' : 'Save supplier invoice'} onPress={save} disabled={saving} style={{ marginBottom: 8 }} />
+      </>)}
       <Btn title="Cancel" kind="ghost" onPress={reset} style={{ marginBottom: 40 }} />
+      {!!openGroup && (
+        <ImportGroup items={(groups.find(([g]) => g === openGroup) || [null, null])[1]} allRows={rows}
+          onSave={saveGroupItem} onPatch={patchRows} onRemove={removeRow} onClose={() => setOpenGroup(null)} />
+      )}
       <Scanner visible={!!scan} onClose={() => setScan(null)} hint={scan === 'ean' ? 'Point at the EAN barcode (13 digits)' : 'Point at the IMEI barcode (15 digits)'}
         accept={scan === 'ean' ? (v => /^\d{8,13}$/.test(v)) : (v => /^\d{14,16}$/.test(v))}
         onScan={v => { const k = scan; setScan(null); if (k === 'ean') onEan(v); else setL(k)(v); }} />

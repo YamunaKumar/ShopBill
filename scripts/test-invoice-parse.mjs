@@ -187,7 +187,7 @@ for (const merge of [false, true]) {
   eq(`invoice no${tag}`, q.invoiceNo, 'SJ9999326575106');
   eq(`date and time${tag}`, q.date && [q.date.toDateString(), q.date.getHours(), q.date.getMinutes()], ['Thu Oct 29 2026', 10, 43]);
   eq(`total / goods total / fee${tag}`, [q.total, q.goodsTotal, q.charges], [146890.36, 146871.36, [{ name: 'Convenience Fee', amount: 19 }]]);
-  eq(`9 phones, one per IMEI${tag}`, q.lines.map(l => l.imei), IMEIS);
+  eq(`9 phones, IMEI left empty (Product S/No. is the serial)${tag}`, q.lines.map(l => l.imei), IMEIS.map(() => ''));
   eq(`serial no. from the Product S/No. column${tag}`, q.lines.map(l => l.serial), IMEIS);
   eq(`buyer (shop) name from "Name of the Customer"${tag}`, ['Velan mobile', 'SREE MURUGAN MOBILES'].includes(q.buyerName), true);
   const a = q.lines[0], f = q.lines[5];
@@ -213,7 +213,7 @@ if (real) {
   eq('Bill To shop preferred (real OCR)', [q.buyerName, q.buyerGstin], ['SREE MURUGAN MOBILES', '33DMBPN8403C1ZH']);
   eq('invoice no with the OCR space joined (real OCR)', q.invoiceNo, 'SJ9999326575106');
   eq('date and time (real OCR)', q.date && [q.date.toDateString(), q.date.getHours(), q.date.getMinutes()], ['Thu Oct 29 2026', 10, 43]);
-  eq('9 phones with serial = IMEI (real OCR)', q.lines.map(l => [l.serial, l.imei]), IMEIS.map(i => [i, i]));
+  eq('9 phones: serial from Product S/No., IMEI left empty to type or scan (real OCR)', q.lines.map(l => [l.serial, l.imei]), IMEIS.map(i => [i, '']));
   eq('names (real OCR)', [...new Set(q.lines.map(l => `${l.name} | ${l.brand} | ${l.ram} | ${l.storage}`))], ['Moto g37 power 4 128 | Motorola | 4 GB | 128 GB']);
   eq('barcodes (real OCR)', q.lines.map(l => l.ean), [...Array(5).fill('840493619392'), ...Array(4).fill('840493619378')]);
   eq('totals and fee (real OCR)', [q.total, q.goodsTotal, q.charges], [146890.36, 146871.36, [{ name: 'Convenience Fee', amount: 19 }]]);
@@ -222,7 +222,7 @@ if (real) {
   const noHsn = real.map(r => ({ ...r, cells: r.cells.filter(c => !(c.text === '85171300' && r.cells.some(x => x.text === '358750989408693'))) }));
   const n1 = P.parseInvoice(noHsn, relCtx);
   eq('no HSN: still 9 phones (real OCR)', n1.lines.length, 9);
-  eq('no HSN: HSN taken from the product with that barcode (real OCR)', [n1.lines[0].imei, n1.lines[0].hsn, n1.lines[0].known], ['358750989408693', '85171300', true]);
+  eq('no HSN: HSN taken from the product with that barcode (real OCR)', [n1.lines[0].serial, n1.lines[0].hsn, n1.lines[0].known], ['358750989408693', '85171300', true]);
   eq('no HSN: no problems (real OCR)', n1.problems, []);
   const n2 = P.parseInvoice(noHsn, { ...relCtx, products: [] });
   eq('no HSN and not a known product: listed with an empty HSN to fill in (real OCR)',

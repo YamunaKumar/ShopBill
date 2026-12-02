@@ -397,6 +397,9 @@ export function parseInvoice(rawRows, ctx) {
           }
         }
         for (const n of text.match(/\d{8,17}/g) || []) {
+          // the "Product S/No." column is the serial number only: never taken as the IMEI (the IMEI is typed
+          // or scanned on the invoice page). It still tells that the item is a phone.
+          if (inSerialCol) { if (n.length >= 15 && luhnValid(n.slice(0, 15))) it.imeiLike = true; continue; }
           if (n.length >= 15) {
             // an IMEI, possibly with a stray digit from the next column stuck to it
             for (let k = 0; k + 15 <= n.length; k++) {
@@ -470,7 +473,7 @@ export function parseInvoice(rawRows, ctx) {
   const productUpdates = []; // products that get their EAN / Article No. from this invoice
   // first guess of the category for "Add product details" (it can be changed there); with no HSN, by IMEI and name
   const guessCategory = it => (/^8528/.test(it.hsn) || (!it.hsn && /\b(tv|television|led tv|smart tv)\b/i.test(it.desc)) ? 'tv'
-    : (/^8517/.test(it.hsn) || !it.hsn) && !/watch|band\b/i.test(it.desc) && (it.imeis.length > 0 || /\d+\s*gb|\b[45]g\b|phone|mobile/i.test(it.desc)) ? 'phone'
+    : (/^8517/.test(it.hsn) || !it.hsn) && !/watch|band\b/i.test(it.desc) && (it.imeis.length > 0 || it.imeiLike || /\d+\s*gb|\b[45]g\b|phone|mobile/i.test(it.desc)) ? 'phone'
       : accessoryType(it.desc, it.hsn) ? 'accessory' : 'other'); // 'other': Fee or Product, chosen on the invoice page
   const unknown = [];
   // fees remembered from earlier invoices: the same HSN (or none) and the same text
