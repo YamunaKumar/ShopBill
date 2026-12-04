@@ -516,7 +516,7 @@ export function parseInvoice(rawRows, ctx) {
           category, brand: d.brand, subcategory: category === 'accessory' ? accessoryType(it.desc, it.hsn) : null });
       }
     }
-    const base = { ean: it.ean, article_no: it.article, name: (prod && prod.invoice_name && prod.model) || it.desc /* renamed in Products: the new name */, ...d, hsn: it.hsn, gst_rate: it.gstRate, rate: unit, disc: 0, price: 0, known: !!prod, product_id: prod ? prod.id : null };
+    const base = { ean: it.ean, article_no: it.article, name: (prod && prod.invoice_name && prod.model) || it.desc /* renamed in Products: the new name */, ...d, hsn: it.hsn, gst_rate: it.gstRate, rate: unit, disc: 0, price: 0, known: !!prod, product_id: prod ? prod.id : null, manufacturer: (prod && prod.manufacturer) || '' };
     if (category === 'phone') {
       const pairs = it.imeis.length === 2 * it.qty;
       // every phone needs its own IMEI, or at least its own serial number
@@ -524,8 +524,10 @@ export function parseInvoice(rawRows, ctx) {
         problems.push(`${it.desc}: qty ${it.qty} but ${Math.max(it.imeis.length, it.serials.length)} IMEI / serial number(s) found.`);
       }
       for (let n = 0; n < it.qty; n++) {
-        lines.push({ ...base, category, subcategory: null,
-          imei: (pairs ? it.imeis[2 * n] : it.imeis[n]) || '', imei2: pairs ? it.imeis[2 * n + 1] : '', serial: it.serials[n] || '', qty: 1 });
+        let imei = (pairs ? it.imeis[2 * n] : it.imeis[n]) || '', serial = it.serials[n] || '';
+        // a phone's "Product S/No." is its IMEI: it goes to IMEI 1 (the serial number is typed on the item screen)
+        if (!imei && /^\d{15}$/.test(serial) && luhnValid(serial)) { imei = serial; serial = ''; }
+        lines.push({ ...base, category, subcategory: null, imei, imei2: pairs ? it.imeis[2 * n + 1] : '', serial, qty: 1 });
       }
     } else if (category === 'tv') {
       if (it.serials.length !== it.qty) problems.push(`${it.desc}: qty ${it.qty} but ${it.serials.length} serial number(s) found.`);

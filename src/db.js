@@ -204,7 +204,7 @@ export async function createPurchase({ shop: shopArg, supplier, invoiceNo, irn, 
       const qty = phone || l.category === 'tv' ? 1 : l.qty;
       const acc = l.category === 'accessory';
       const pid = l.ean ? await upsertProduct(d, { ean: l.ean, article_no: l.article_no, model: l.name, category: l.category, subcategory: acc ? l.subcategory : null,
-        brand: l.brand, hsn: l.hsn, gst_rate: l.gst_rate, ram: l.ram, storage: l.storage, color: l.color }) : null;
+        brand: l.brand, manufacturer: l.manufacturer, hsn: l.hsn, gst_rate: l.gst_rate, ram: l.ram, storage: l.storage, color: l.color }) : null;
       const inv = await d.runAsync(
         `INSERT INTO inventory(name,hsn,gst_rate,imei,imei2,serial,cost,price,qty,added_on,purchase_date,brand,color,ram,storage,mrp,shop_id,category,subcategory,product_id)
          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -217,6 +217,24 @@ export async function createPurchase({ shop: shopArg, supplier, invoiceNo, irn, 
     }
   });
   return id;
+}
+
+// Delete a saved supplier invoice and the stock it added. Refused when any of that stock was sold (or partly sold),
+// because a customer invoice points to it.
+export async function deletePurchase(id) {
+  const d = await db();
+  const lines = await d.getAllAsync(
+    `SELECT pl.inventory_id, pl.qty AS bought, i.qty AS left, i.status, i.name,
+       (SELECT COUNT(*) FROM invoice_lines il WHERE il.inventory_id=pl.inventory_id) AS billed
+     FROM purchase_lines pl LEFT JOIN inventory i ON i.id=pl.inventory_id WHERE pl.purchase_id=?`, [id]);
+  const sold = lines.find(l => l.billed > 0 || l.status === 'sold' || (l.left !== null && l.left < l.bought));
+  if (sold) throw new Error(`"${sold.name}" from this invoice is already sold. An invoice whose stock was sold cannot be deleted.`);
+  await d.withTransactionAsync(async () => {
+    for (const l of lines) if (l.inventory_id) await d.runAsync('DELETE FROM inventory WHERE id=?', [l.inventory_id]);
+    await d.runAsync('DELETE FROM purchase_lines WHERE purchase_id=?', [id]);
+    await d.runAsync('DELETE FROM purchases WHERE id=?', [id]);
+  });
+  return lines.length;
 }
 
 // ---- Product master: one row per HSN + barcode (EAN / Article No.): model, brand, manufacturer, category, GST ----
@@ -295,7 +313,8 @@ export async function upsertProduct(d, p) {
   const bRows = await d.getAllAsync('SELECT brand, manufacturer FROM brands');
   const b = (p.brand || '').trim().toLowerCase();
   const hit = bRows.find(r => r.brand.toLowerCase().split('/').map(x => x.trim()).includes(b) || r.brand.toLowerCase() === b);
-  const manufacturer = hit ? hit.manufacturer : (p.manufacturer || null);
+  // typed on the invoice (or read from the box label) first, else from the Brand list
+  const manufacturer = (p.manufacturer || '').trim() || (hit ? hit.manufacturer : null);
   const vals = [p.model, p.category, p.subcategory || null, p.brand || null, manufacturer, p.hsn, Number(p.gst_rate) || 0, p.ram || null, p.storage || null, p.color || null];
   // the same HSN and the same barcode is the same product; a different HSN or barcode is another product
   const ex = await d.getFirstAsync('SELECT id, article_no FROM products WHERE hsn=? AND ean=?', [p.hsn, p.ean]);

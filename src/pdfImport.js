@@ -56,7 +56,7 @@ export async function importContext(d) {
   const hsn = await d.getAllAsync("SELECT hsn4, gst_rate FROM hsn_master WHERE hsn4 IS NOT NULL AND hsn4<>''");
   const hsnRates = {};
   for (const h of hsn) hsnRates[h.hsn4] = h.gst_rate;
-  const products = await d.getAllAsync('SELECT id, hsn, ean, article_no, model, invoice_name, category, subcategory, brand, ram, storage, color, extra FROM products');
+  const products = await d.getAllAsync('SELECT id, hsn, ean, article_no, model, invoice_name, manufacturer, category, subcategory, brand, ram, storage, color, extra FROM products');
   // HSN codes of saved products count as known too (any code the shop has bought before)
   const prodHsn = products.map(p => (p.hsn || '').slice(0, 4)).filter(x => /^\d{4}$/.test(x));
   // fees remembered from earlier invoices (delivery fee...): shown as service charges, never stock

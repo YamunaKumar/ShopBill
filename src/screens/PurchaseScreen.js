@@ -1,12 +1,13 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { ScrollView, Text, TouchableOpacity, View, Alert } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View, Alert } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
-import { db, addFee, addProduct, allCategories, createPurchase, findProductByEan, findManufacturer, hsnForType, saveCategory } from '../db';
+import { db, addFee, addProduct, allCategories, createPurchase, deletePurchase, findProductByEan, findManufacturer, hsnForType, saveCategory } from '../db';
 import { fmtInput, fmtShow, parseInput } from '../dt';
 import { money } from '../invoice';
 import { CATEGORIES, DEFAULT_SUB, NEW_ITEM_CATEGORIES, OTHER, OTHER_SUBS, RAM_OPTIONS, STORAGE_OPTIONS, SUBCATS, catLabel, isUnit, itemTypeOf, validEan } from '../catalog';
 import CategoryPopup from '../CategoryPopup';
-import ImportGroup from '../ImportGroup';
+import ImportGroup, { TrashIcon } from '../ImportGroup';
+import { Badge, G, GSection, Tile } from '../InvoiceUI';
 import Scanner from '../Scanner';
 import ShopPicker from '../ShopPicker';
 import { pickPdf, readInvoiceRows, parseInvoiceRows } from '../pdfImport';
@@ -48,7 +49,9 @@ export default function PurchaseScreen() {
   const [savingProds, setSavingProds] = useState(false);
   const [customCats, setCustomCats] = useState([]); // categories the shop added (Smart Watch...)
   const [catFor, setCatFor] = useState(null); // index of the new item whose category popup is open
-  const [confirmed, setConfirmed] = useState(false); // imported invoice: seller and shop checked (step 1)
+  const [editSup, setEditSup] = useState(false); // Supplier Information open for editing
+  const [editInv, setEditInv] = useState(false); // Invoice Information open for editing
+  const [editShop, setEditShop] = useState(false); // shop picker shown
   const [openGroup, setOpenGroup] = useState(null); // the group of items being edited
   const lastRows = useRef(null); // what was read from the PDF, to read it again after products are added
   const hsnFix = useRef({}); // HSNs corrected in "Add product details": { lineKey: hsn }
@@ -119,7 +122,7 @@ export default function PurchaseScreen() {
     const rate = Number(ln.rate), qty = oneEach ? 1 : parseInt(ln.qty, 10), i1 = ln.imei.trim(), i2 = ln.imei2.trim();
     setRows(r => [...r, withIds({ ...ln, name: ln.name.trim(), rate, qty, imei: i1, imei2: i2, serial: ln.serial.trim(),
       subcategory: ln.category === 'accessory' ? ln.subcategory : null, gst_rate: Number(ln.gst_rate) || 0, price: String(Number(ln.price) || rate),
-      priceTyped: true, mrp: ln.mrp || String(rate), disc: Number(ln.disc) || 0 })]);
+      priceTyped: true, disc: Number(ln.disc) || 0 })]);
     setLn({ ...blankLine, category: ln.category, subcategory: ln.subcategory, hsn: ln.hsn, gst_rate: ln.gst_rate });
     setEanMsg(''); setFound(null);
   };
@@ -150,8 +153,9 @@ export default function PurchaseScreen() {
   };
 
   const reset = () => {
+    setEditSup(false); setEditInv(false); setEditShop(false);
     setH(blankHead); setRows([]); setLn(blankLine); setPdate(fmtInput()); setImportNote([]); setHideEntry(false); setInvBuyer(null); setImportInfo('');
-    setImported(false); setKnownSup(null); setNewProds([]); setConfirmed(false); setOpenGroup(null); lastRows.current = null; hsnFix.current = {}; setAdding(false);
+    setImported(false); setKnownSup(null); setNewProds([]); setOpenGroup(null); lastRows.current = null; hsnFix.current = {}; setAdding(false);
   };
 
   // The invoice's "Bill to" is not one of our shops: add it as a shop (name, GSTIN, address from the invoice) and use it.
@@ -203,8 +207,9 @@ export default function PurchaseScreen() {
     setInvBuyer({ name: r.buyerName, gstin: r.buyerGstin, address: r.buyerAddress });
     setImportInfo([chargeNote, filled.length ? `Barcode added to your Products list from this invoice: ${filled.join('; ')}.` : ''].filter(Boolean).join('\n'));
     // amounts rounded to paise for editing; the total check allows Rs. 1
-    // the selling price and the MRP start as the purchase rate (incl. GST); both can be changed
-    setRows(r.lines.map(l => { const rate = String(Math.round(l.rate * 100) / 100); return withIds({ ...l, rate, price: l.price ? String(l.price) : rate, mrp: rate }); }));
+    // the selling price starts as the purchase rate (incl. GST) and can be changed. A phone's IMEI 1 read from the
+    // PDF is locked (imeiLocked); IMEI 2 and the serial number are typed on the item screen.
+    setRows(r.lines.map(l => { const rate = String(Math.round(l.rate * 100) / 100); return withIds({ ...l, rate, price: l.price ? String(l.price) : rate, imeiLocked: l.category === 'phone' && !!l.imei }); }));
     setNewProds(r.unknown.map(u => ({ ...u, hsnIn: u.hsn, brand: u.brand || '', subcategory: u.subcategory || DEFAULT_SUB,
       otherSub: '', feeName: u.model || '', custom: null, invoiceModel: u.model })));
     setPdate(fmtInput(when));
@@ -222,7 +227,7 @@ export default function PurchaseScreen() {
     setImporting(true);
     try {
       hsnFix.current = {};
-      setConfirmed(false); setOpenGroup(null);
+      setOpenGroup(null);
       lastRows.current = await readInvoiceRows(uri);
       await applyImport(lastRows.current);
     } catch (e) {
@@ -283,36 +288,22 @@ export default function PurchaseScreen() {
     for (const r of rows) { if (!m.has(r.group)) m.set(r.group, []); m.get(r.group).push(r); }
     return [...m.entries()];
   }, [rows]);
-  // an item saved on the group screen; the fields ticked there are copied to the other items of its group
-  const saveGroupItem = (uid, row, fields) => setRows(x => {
-    const g = x.find(r => r.uid === uid).group;
-    return x.map(r => {
-      if (r.uid === uid) return row;
-      if (!fields.length || r.group !== g) return r;
-      const n = { ...r };
-      for (const k of fields) n[k] = row[k];
-      if (fields.includes('price')) n.priceTyped = true;
-      else if (fields.includes('rate') && !r.priceTyped) n.price = row.rate; // the selling price follows the amount
-      return n;
-    });
-  });
   const removeRow = uid => setRows(x => x.filter(r => r.uid !== uid));
+  // trash on an item of the invoice being entered: all the units of that item (its group) leave this invoice
+  const askDeleteGroup = (g, rs) => Alert.alert('Delete item', `Are you sure you want to delete "${rs[0].name}" (${rs.length} item(s)) from this invoice?`, [
+    { text: 'No', style: 'cancel' },
+    { text: 'Yes', style: 'destructive', onPress: () => setRows(x => x.filter(r => r.group !== g)) },
+  ]);
+  // trash on a saved supplier invoice: the invoice and the stock it added are deleted (refused if any of it was sold)
+  const askDeletePurchase = pu => Alert.alert('Delete supplier invoice',
+    `Are you sure you want to delete invoice ${pu.invoice_no}? Its items are taken out of stock too.`, [
+      { text: 'No', style: 'cancel' },
+      { text: 'Yes', style: 'destructive', onPress: async () => {
+        try { await deletePurchase(pu.id); await load(); } catch (e) { Alert.alert('Cannot delete', String(e.message)); }
+      } },
+    ]);
   // Override Information (phones): { uid: { field: value } } for the phones and details ticked in the popup
   const patchRows = patches => setRows(x => x.map(r => (patches[r.uid] ? { ...r, ...patches[r.uid] } : r)));
-
-  // Step 1 of an imported invoice: the seller and the shop are checked before the items are shown
-  const confirmSellerShop = () => {
-    if (!h.supplierName.trim()) return Alert.alert('Enter the supplier name');
-    if (!GSTIN.test(h.gstin)) return Alert.alert('Check the supplier GST number', 'It should be 15 characters, like 33ABCDE1234F1Z5.');
-    if (!h.invoiceNo.trim()) return Alert.alert('Enter the supplier invoice number');
-    if (!parseInput(pdate)) return Alert.alert('Check the purchase date', 'Use the format YYYY-MM-DD HH:mm, for example 2026-11-30 14:30.');
-    if (invBuyer && invBuyer.gstin) {
-      const own = shops.find(x => x.gstin === invBuyer.gstin);
-      if (!own) return Alert.alert('Shop not found', `None of your shops has GSTIN ${invBuyer.gstin}. Add it with "Add as a new shop", or check the GSTIN under Shop.`);
-      if (!shop || shop.id !== own.id) pick(own.id);
-    }
-    setConfirmed(true);
-  };
 
   const save = async () => {
     if (saving) return;
@@ -331,6 +322,9 @@ export default function PurchaseScreen() {
     if (noQty) return Alert.alert('Check the quantity', `${noQty.name}: the quantity must be 1 or more.`);
     const bad = rows.find(r => !(Number(r.rate) > 0));
     if (bad) return Alert.alert('Check the amount', `${bad.name}: enter the amount (rate incl. GST).`);
+    if (imported && invBuyer && invBuyer.gstin && !shops.some(x => x.gstin === invBuyer.gstin)) {
+      return Alert.alert('Shop not found', `None of your shops has GSTIN ${invBuyer.gstin}. Tap "Add as a new shop" under Shop, or check the GSTIN under Shop.`);
+    }
     if (imported && invBuyer && invBuyer.gstin && shop.gstin !== invBuyer.gstin) {
       return Alert.alert('Check the shop', `The invoice is addressed to GSTIN ${invBuyer.gstin}, but the shop chosen above has ${shop.gstin}.`);
     }
@@ -377,7 +371,11 @@ export default function PurchaseScreen() {
                   <Text style={s.mute}>{fmtShow(p.purchase_date)} · {p.shop_name}</Text>
                 </View>
                 <Text style={{ color: C.ink, fontWeight: '700' }}>Rs. {money(p.total)}</Text>
-                <Text style={{ color: C.main, marginLeft: 8, fontSize: 18 }}>{'\u203A'}</Text>
+                <TouchableOpacity onPress={() => askDeletePurchase(p)} accessibilityLabel="Delete this supplier invoice" hitSlop={10}
+                  style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
+                  <TrashIcon color={C.warn} size={20} />
+                </TouchableOpacity>
+                <Text style={{ color: C.main, fontSize: 18 }}>{'\u203A'}</Text>
               </TouchableOpacity>))}
           </Card>))}
         <View style={{ height: 30 }} />
@@ -385,78 +383,101 @@ export default function PurchaseScreen() {
     );
   }
 
+  // the shop the stock goes to, and whether it is the invoice's "Bill to"
+  const own = invBuyer && invBuyer.gstin ? shops.find(x => x.gstin === invBuyer.gstin) : null;
+  const supEditing = editSup || !h.supplierName || !GSTIN.test(h.gstin);
+  const totalUnits = rows.reduce((n, r) => n + (parseInt(r.qty, 10) || 0), 0);
   return (
     <ScrollView keyboardShouldPersistTaps="handled">
-      <ShopPicker shops={shops} activeId={activeId} shop={shop} onPick={pick} label="Our shop (buyer on the supplier invoice)" />
-      {!!shop && <Text style={[s.mute, { marginBottom: 8 }]}>Shop GSTIN: {shop.gstin || 'not set'}</Text>}
       {imported && (
-        <Card style={importNote.length ? { backgroundColor: '#FFF4D6', borderColor: '#E8C66A' } : { backgroundColor: C.mainSoft }}>
-          <Text style={{ fontWeight: '700', color: C.ink, marginBottom: 4 }}>
-            {importNote.length ? 'Imported from PDF, not saved yet. Please check:' : 'Imported from PDF, not saved yet.'}
-          </Text>
-          {importNote.map((p, i) => <Text key={i} style={{ color: C.ink }}>{'•'} {p}</Text>)}
-          <Text style={[s.mute, { marginTop: 4 }]}>Check the items and amounts below, then tap Save supplier invoice.</Text>
-        </Card>
-      )}
-      {imported && confirmed ? (
-        <Card style={{ backgroundColor: C.mainSoft }}>
-          <Text style={{ fontWeight: '700', color: C.ink, marginBottom: 4 }}>{'\u2713'} Seller and shop confirmed</Text>
-          <Text style={s.mute}>Seller: {h.supplierName} · GSTIN {h.gstin}</Text>
-          <Text style={s.mute}>Shop: {shop ? `${shop.name} · GSTIN ${shop.gstin}` : '-'}</Text>
-          <Text style={s.mute}>Invoice {h.invoiceNo} · {pdate}{h.total ? ` · Total Rs. ${h.total}` : ''}</Text>
-          <Btn title="Change seller, shop or invoice details" kind="ghost" onPress={() => setConfirmed(false)} style={{ marginTop: 8 }} />
-        </Card>
-      ) : (<>
-      <H>{imported ? 'Step 1: Seller (supplier)' : 'Supplier invoice'}</H>
-      {imported && knownSup && h.gstin === knownSup.gstin ? (
-        // supplier already saved: shown read-only, like the shop
-        <Card>
-          <Text style={{ fontWeight: '700', color: C.ink, fontSize: 16 }}>{knownSup.name}</Text>
-          <Text style={s.mute}>GSTIN {knownSup.gstin}</Text>
-          {!!knownSup.address && <Text style={s.mute}>{knownSup.address}</Text>}
-          {!!knownSup.phone && <Text style={s.mute}>{knownSup.phone}</Text>}
-          <Text style={{ color: C.main, marginTop: 6 }}>Saved supplier. Details from your supplier list.</Text>
-        </Card>
-      ) : null}
-      <Card>
-        <DateTimeField label="Purchase date and time (main date)" value={pdate} onChange={setPdate} />
-        {!(imported && knownSup && h.gstin === knownSup.gstin) && (<>
-          <Field label="Supplier GSTIN" value={h.gstin} onChangeText={onGstin} autoCapitalize="characters" maxLength={15} />
-          <Field label="Supplier name" value={h.supplierName} onChangeText={setHead('supplierName')} />
-          <Field label="Supplier address" value={h.address} onChangeText={setHead('address')} multiline />
-          <Field label="Supplier phone / email" value={h.phone} onChangeText={setHead('phone')} />
-        </>)}
-        <Field label="Supplier invoice number" value={h.invoiceNo} onChangeText={setHead('invoiceNo')} autoCapitalize="characters" />
-        <Field label="IRN (e-invoice, optional)" value={h.irn} onChangeText={setHead('irn')} />
-        <Field label="Invoice total from the supplier invoice (to check)" value={h.total} onChangeText={setHead('total')} keyboardType="decimal-pad" />
-        {!!importInfo && <Text style={[s.mute, { marginTop: 4 }]}>{importInfo}</Text>}
-      </Card>
-
-      {!!invBuyer && (() => {
-        // "Bill to" on the imported invoice: read-only when it is one of our shops, else shown with an option to add it
-        const own = shops.find(x => x.gstin && x.gstin === invBuyer.gstin);
-        return (
-          <View>
-            <H>{imported ? 'Step 1: Shop (Bill to on the invoice)' : 'Bill to on the invoice (our shop)'}</H>
-            <Card style={own ? null : { backgroundColor: '#FFF4D6', borderColor: '#E8C66A' }}>
-              <Text style={{ fontWeight: '700', color: C.ink, fontSize: 16 }}>{own ? own.name : (invBuyer.name || 'Name not read')}</Text>
-              <Text style={s.mute}>GSTIN {invBuyer.gstin || 'not read'}</Text>
-              {!!(own ? own.address : invBuyer.address) && <Text style={s.mute}>{own ? own.address : invBuyer.address}</Text>}
-              {own
-                ? <Text style={{ color: C.main, marginTop: 6 }}>This is your shop. The stock is added to it.</Text>
-                : (<>
-                  <Text style={{ color: C.warn, marginTop: 6 }}>None of your shops has this GSTIN. Check the GSTIN under Shop, or add this as a new shop.</Text>
-                  {!!invBuyer.gstin && <Btn title="Add as a new shop" kind="ghost" onPress={addShopFromInvoice} style={{ marginTop: 8 }} />}
-                </>)}
-            </Card>
+        <View style={[pg.banner, importNote.length && { backgroundColor: '#FFF4D6', borderColor: '#E8C66A' }]}>
+          <Text style={pg.bannerIcon}>{'\u24D8'}</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontWeight: '700', color: G.ink, fontSize: 16 }}>Imported from PDF, not saved yet.</Text>
+            <Text style={{ color: G.ink }}>Verify the details below and confirm the seller and shop.</Text>
+            {importNote.map((n, i) => <Text key={i} style={{ color: G.ink, marginTop: 2 }}>{'\u2022'} {n}</Text>)}
           </View>
-        );
-      })()}
+        </View>
+      )}
 
-      {imported && <Btn title="Confirm seller and shop" onPress={confirmSellerShop} style={{ marginBottom: 8 }} />}
-      </>)}
+      <GSection icon={'\u{1F3EC}'} title="Supplier Information" onEdit={() => setEditSup(x => !x)} editing={supEditing}>
+        {supEditing ? (
+          <View style={{ padding: 12 }}>
+            <Field label="Supplier GSTIN" value={h.gstin} onChangeText={onGstin} autoCapitalize="characters" maxLength={15} />
+            <Field label="Supplier name" value={h.supplierName} onChangeText={setHead('supplierName')} />
+            <Field label="Supplier address" value={h.address} onChangeText={setHead('address')} multiline />
+            <Field label="Supplier phone / email" value={h.phone} onChangeText={setHead('phone')} />
+          </View>
+        ) : (
+          <View style={{ paddingHorizontal: 12 }}>
+            <View style={pg.infoRow}>
+              <Text style={pg.infoIcon}>{'\u{1F3E2}'}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={pg.infoLabel}>Supplier Name</Text>
+                <Text style={pg.infoValue}>{h.supplierName}</Text>
+              </View>
+            </View>
+            <View style={[pg.infoRow, { borderBottomWidth: 0 }]}>
+              <Text style={pg.infoIcon}>{'\u{1F4CD}'}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={pg.infoLabel}>Supplier Address</Text>
+                <Text style={{ color: G.ink, fontSize: 15 }}>{h.address || '-'}</Text>
+                {!!h.phone && <Text style={{ color: G.mute }}>{h.phone}</Text>}
+                {!!knownSup && knownSup.gstin === h.gstin && <Text style={{ color: G.green, marginTop: 4 }}>Saved supplier: details from your supplier list.</Text>}
+              </View>
+            </View>
+          </View>
+        )}
+      </GSection>
 
-      {(!imported || confirmed) && (<>
+      <GSection icon={'\u{1F9FE}'} title="Invoice Information" onEdit={() => setEditInv(x => !x)} editing={editInv}>
+        {editInv ? (
+          <View style={{ padding: 12 }}>
+            <DateTimeField label="Purchase date and time (main date)" value={pdate} onChange={setPdate} />
+            <Field label="Supplier invoice number" value={h.invoiceNo} onChangeText={setHead('invoiceNo')} autoCapitalize="characters" />
+            <Field label="IRN (e-invoice, optional)" value={h.irn} onChangeText={setHead('irn')} />
+            <Field label="Invoice total from the supplier invoice (to check)" value={h.total} onChangeText={setHead('total')} keyboardType="decimal-pad" />
+          </View>
+        ) : (
+          <View style={pg.tiles}>
+            <Tile icon={'\u2161'} label="GSTIN" value={h.gstin} style={pg.tileWide} />
+            <Tile icon={'\u{1F4C4}'} label="Invoice Number" value={h.invoiceNo} style={pg.tileWide} />
+            <Tile icon={'\u{1F4C5}'} label="Purchase Date" value={pdate} style={pg.tile} />
+            <Tile icon={'\u20B9'} label="Invoice Total" value={h.total ? `\u20B9 ${money(Number(h.total) || 0)}` : ''} green style={pg.tile} />
+          </View>
+        )}
+        {!!importInfo && <Text style={{ color: G.mute, paddingHorizontal: 12, paddingBottom: 10 }}>{importInfo}</Text>}
+      </GSection>
+
+      <GSection icon={'\u{1F3EA}'} title={imported ? 'Shop (Bill To on the Invoice)' : 'Shop (buyer)'} onEdit={() => setEditShop(x => !x)} editing={editShop}>
+        <View style={{ padding: 12 }}>
+          {(editShop || !shop) && <ShopPicker shops={shops} activeId={activeId} shop={shop} onPick={pick} label="Our shop (buyer on the supplier invoice)" />}
+          {imported && invBuyer && invBuyer.gstin && !own ? (
+            <View>
+              <Text style={{ fontWeight: '700', color: G.ink, fontSize: 16 }}>{invBuyer.name || 'Name not read'}</Text>
+              <Text style={{ color: G.ink }}>GSTIN: {invBuyer.gstin}</Text>
+              {!!invBuyer.address && <Text style={{ color: G.mute }}>{'\u{1F4CD}'} {invBuyer.address}</Text>}
+              <View style={[pg.strip, { backgroundColor: '#FDECEA' }]}>
+                <Text style={{ color: C.warn }}>None of your shops has this GSTIN. Check the GSTIN under Shop, or add this as a new shop.</Text>
+              </View>
+              <Btn title="Add as a new shop" kind="ghost" onPress={addShopFromInvoice} style={{ marginTop: 8 }} />
+            </View>
+          ) : shop ? (
+            <View>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <Text style={{ fontWeight: '800', color: G.ink, fontSize: 17 }}>{shop.name}</Text>
+                <Text style={{ color: G.green, fontSize: 18, marginLeft: 8 }}>{'\u2705'}</Text>
+              </View>
+              <Text style={{ color: G.ink }}>GSTIN: {shop.gstin || 'not set'}</Text>
+              {!!shop.address && <Text style={{ color: G.mute, marginTop: 2 }}>{'\u{1F4CD}'} {shop.address}</Text>}
+              <View style={pg.strip}>
+                <Text style={{ color: G.green }}>{'\u2714'}  This is your shop. The stock is added to it.</Text>
+              </View>
+            </View>
+          ) : null}
+        </View>
+      </GSection>
+
       {!!newProds.length && (
         // invoice items that are not in the Products list yet: their details are added here, then the PDF is read again
         <View>
@@ -531,11 +552,50 @@ export default function PurchaseScreen() {
         </View>
       )}
 
-      <H>Items on this invoice</H>
-      <Card>
-        {hideEntry ? (
-          <Btn title="Add an item by hand" kind="ghost" onPress={() => setHideEntry(false)} />
-        ) : (<>
+
+      <GSection icon={'\u{1F4E6}'} title={`Items on this Invoice (${groups.length})`}>
+        {groups.map(([g, rs]) => {
+          const r = rs[0];
+          const units = rs.reduce((n, x) => n + (parseInt(x.qty, 10) || 0), 0);
+          const amount = rs.reduce((t2, x) => t2 + (Number(x.qty) || 0) * (Number(x.rate) || 0) - (Number(x.disc) || 0), 0);
+          const sub = r.category === 'accessory' ? r.subcategory : r.category === 'phone' ? [r.storage, r.ram && `${r.ram} RAM`].filter(Boolean).join(' · ') : '';
+          return (
+            <TouchableOpacity key={g} activeOpacity={0.7} onPress={() => setOpenGroup(g)} style={pg.item}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Text style={{ fontWeight: '800', color: G.ink, fontSize: 16 }}>{r.name}</Text>
+                  <Badge text={catLabel(r.category, null).replace('Accessory \u00B7 Other', 'Accessory')} />
+                </View>
+                <TouchableOpacity onPress={() => askDeleteGroup(g, rs)} accessibilityLabel="Delete this item" hitSlop={10} style={{ paddingLeft: 10 }}>
+                  <TrashIcon color={C.warn} size={20} />
+                </TouchableOpacity>
+              </View>
+              <Text style={{ color: G.mute }}>{[r.brand, sub].filter(Boolean).join(' \u2022 ') || ' '}</Text>
+              <View style={pg.itemBoxes}>
+                <View style={pg.itemBox}>
+                  <Text style={pg.boxLabel}>Quantity</Text>
+                  <Text style={pg.boxValue}>{units} {units === 1 ? 'Unit' : 'Units'}</Text>
+                </View>
+                <View style={[pg.itemBox, { borderLeftWidth: 1, borderColor: G.line }]}>
+                  <Text style={pg.boxLabel}>Purchase Price / Unit</Text>
+                  <Text style={pg.boxValue}>{'\u20B9'} {money(Number(r.rate) || 0)}</Text>
+                </View>
+                <View style={[pg.itemBox, pg.itemTotal]}>
+                  <Text style={pg.boxLabel}>Total Item Cost</Text>
+                  <Text style={[pg.boxValue, { color: G.green }]}>{'\u20B9'} {money(amount)}</Text>
+                </View>
+              </View>
+              <Text style={{ fontSize: 12, color: rs.every(x => x.saved) ? G.green : G.mute, marginTop: 4 }}>
+                Saved {rs.filter(x => x.saved).length} of {rs.length}
+                {r.category === 'phone' && rs.some(x => !x.imei) ? ` \u00B7 IMEI pending ${rs.filter(x => !x.imei).length}` : ''}{' \u00B7 Tap to open'}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+        <View style={{ padding: 12 }}>
+          {hideEntry ? (
+            <Btn title="Add an item by hand" kind="ghost" onPress={() => setHideEntry(false)} />
+          ) : (<>
         <Segmented value={ln.category} options={CATEGORIES} onSelect={switchCat} />
         {ln.category === 'accessory' && (
           <View>
@@ -586,51 +646,41 @@ export default function PurchaseScreen() {
         </View>
         <View style={s.row}>
           <Field style={{ flex: 1, marginRight: 8 }} label="Rate incl. tax (per item)" value={ln.rate} onChangeText={setLRate} keyboardType="decimal-pad" />
-          <Field style={{ flex: 1, marginRight: 8 }} label="Selling price" value={ln.price} onChangeText={setLPrice} keyboardType="decimal-pad" />
-          <Field style={{ flex: 1 }} label="MRP" value={ln.mrp} onChangeText={setL('mrp')} keyboardType="decimal-pad" />
+          <Field style={{ flex: 1 }} label="Selling price" value={ln.price} onChangeText={setLPrice} keyboardType="decimal-pad" />
         </View>
         <Field label="Discount on this item (Rs, optional)" value={ln.disc} onChangeText={setL('disc')} keyboardType="decimal-pad" />
         <Btn title="Add item to invoice" onPress={addLine} />
-        </>)}
-        {groups.map(([g, rs]) => {
-          const r = rs[0];
-          const units = rs.reduce((n, x) => n + (parseInt(x.qty, 10) || 0), 0);
-          const each = [...new Set(rs.map(x => money(Number(x.rate) || 0)))];
-          const amount = rs.reduce((t2, x) => t2 + (Number(x.qty) || 0) * (Number(x.rate) || 0) - (Number(x.disc) || 0), 0);
-          return (
-            <TouchableOpacity key={g} activeOpacity={0.7} onPress={() => setOpenGroup(g)}
-              style={{ marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderColor: C.line, flexDirection: 'row', alignItems: 'center' }}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: C.ink, fontWeight: '600' }}>{r.name}</Text>
-                <Text style={[s.mute, { color: C.main }]}>{catLabel(r.category, r.subcategory)}{r.brand ? ` · ${r.brand}` : ''}{r.known === false ? ' · not in Products yet' : ''}</Text>
-                <Text style={s.mute}>{r.ean ? `EAN ${r.ean}` : 'No EAN'} · {units} unit(s){rs.length > 1 ? ` · ${rs.length} items` : ''}</Text>
-                <Text style={s.mute}>Rs. {each.length === 1 ? `${each[0]} each` : each.join(' / ')} · Total Rs. {money(amount)}</Text>
-                {/* phones whose IMEI is not on the invoice (Product S/No. is the serial number): typed or scanned here */}
-                {r.category === 'phone' && rs.some(x => !(x.imei && x.imei2)) && (
-                  <Text style={{ color: C.warn }}>IMEI pending: {rs.filter(x => !(x.imei && x.imei2)).length} of {rs.length} phone(s). Tap to type or scan.</Text>
-                )}
-                {r.category === 'phone' && (
-                  <Text style={{ color: rs.every(x => x.saved) ? C.main : C.mute }}>Saved {rs.filter(x => x.saved).length} of {rs.length} phone(s)</Text>
-                )}
-              </View>
-              <Text style={{ color: C.main, fontSize: 22, marginLeft: 8 }}>{'\u203A'}</Text>
-            </TouchableOpacity>
-          );
-        })}
-        {!!rows.length && <Text style={[s.mute, { marginTop: 8 }]}>Tap an item to see and edit each unit.</Text>}
-      </Card>
+          </>)}
+        </View>
+      </GSection>
 
-      <Card style={{ backgroundColor: C.mainSoft }}>
-        <Text style={s.mute}>Taxable {money(totals.taxable)} · {inter ? `IGST ${money(totals.tax)}` : `CGST ${money(totals.tax / 2)} + SGST ${money(totals.tax / 2)}`}</Text>
-        <Text style={s.mute}>Round off {money(totals.round)} · {inter ? 'Other state purchase' : 'Same state purchase'}</Text>
-        <Text style={{ fontSize: 24, fontWeight: '700', color: C.ink, marginTop: 4 }}>Rs. {money(totals.total)}</Text>
-      </Card>
-      <Btn title={saving ? 'Saving...' : 'Save supplier invoice'} onPress={save} disabled={saving} style={{ marginBottom: 8 }} />
-      </>)}
+      <GSection icon={'\u{1F4B0}'} title="Purchase Summary">
+        <View style={pg.sumRow}>
+          {[['Total Products', String(groups.length)], ['Total Units', String(totalUnits)],
+            ['Taxable Value', `\u20B9 ${money(totals.taxable)}`], [inter ? 'Total IGST' : 'Total GST', `\u20B9 ${money(totals.tax)}`]].map(([k, v], i) => (
+            <View key={k} style={[pg.sumCell, i % 2 === 1 && { borderLeftWidth: 1, borderColor: G.line }]}>
+              <Text style={pg.boxLabel}>{k}</Text>
+              <Text style={[pg.boxValue, { fontSize: 16 }]}>{v}</Text>
+            </View>
+          ))}
+        </View>
+        <View style={pg.grand}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontWeight: '800', color: G.ink, fontSize: 17 }}>Total Purchase Cost</Text>
+            <Text style={{ color: G.mute }}>(Including GST{totals.round ? `, round off ${money(totals.round)}` : ''})</Text>
+          </View>
+          <Text style={{ fontSize: 24, fontWeight: '800', color: G.green }}>{'\u20B9'} {money(totals.total)}</Text>
+        </View>
+        <Text style={{ color: G.mute, paddingHorizontal: 12, paddingBottom: 10, fontSize: 12 }}>
+          {inter ? 'Other state purchase (IGST)' : `Same state purchase: CGST \u20B9 ${money(totals.tax / 2)} + SGST \u20B9 ${money(totals.tax / 2)}`}
+        </Text>
+      </GSection>
+
+      <Btn title={saving ? 'Saving...' : '\u{1F4BE}  Save Supplier Invoice'} onPress={save} disabled={saving} style={{ marginBottom: 8 }} />
       <Btn title="Cancel" kind="ghost" onPress={reset} style={{ marginBottom: 40 }} />
       {!!openGroup && (
         <ImportGroup items={(groups.find(([g]) => g === openGroup) || [null, null])[1]} allRows={rows}
-          onSave={saveGroupItem} onPatch={patchRows} onRemove={removeRow} onClose={() => setOpenGroup(null)} />
+          onPatch={patchRows} onRemove={removeRow} onClose={() => setOpenGroup(null)} />
       )}
       <Scanner visible={!!scan} onClose={() => setScan(null)} hint={scan === 'ean' ? 'Point at the EAN barcode (13 digits)' : 'Point at the IMEI barcode (15 digits)'}
         accept={scan === 'ean' ? (v => /^\d{8,13}$/.test(v)) : (v => /^\d{14,16}$/.test(v))}
@@ -638,3 +688,25 @@ export default function PurchaseScreen() {
     </ScrollView>
   );
 }
+
+const pg = StyleSheet.create({
+  banner: { flexDirection: 'row', backgroundColor: G.soft, borderColor: '#C6E6CF', borderWidth: 1, borderRadius: 10, padding: 12, marginBottom: 12 },
+  bannerIcon: { fontSize: 26, color: G.dark, marginRight: 12 },
+  infoRow: { flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 10, borderBottomWidth: 1, borderColor: G.line },
+  infoIcon: { fontSize: 18, width: 30, marginTop: 2 },
+  infoLabel: { color: G.mute, fontSize: 13 },
+  infoValue: { color: G.ink, fontSize: 16, fontWeight: '800' },
+  tiles: { flexDirection: 'row', flexWrap: 'wrap', padding: 6 },
+  tile: { width: '48%', margin: '1%' },
+  tileWide: { width: '98%', margin: '1%' },
+  strip: { backgroundColor: G.soft, borderRadius: 8, padding: 10, marginTop: 10 },
+  item: { paddingHorizontal: 12, paddingVertical: 12, borderBottomWidth: 1, borderColor: G.line },
+  itemBoxes: { flexDirection: 'row', borderWidth: 1, borderColor: G.line, borderRadius: 8, marginTop: 8, overflow: 'hidden', backgroundColor: '#F7F9F8' },
+  itemBox: { flex: 1, paddingHorizontal: 10, paddingVertical: 8 },
+  itemTotal: { backgroundColor: G.greenBg },
+  boxLabel: { color: G.mute, fontSize: 12 },
+  boxValue: { color: G.ink, fontSize: 16, fontWeight: '800', marginTop: 2 },
+  sumRow: { flexDirection: 'row', flexWrap: 'wrap', paddingVertical: 4 },
+  sumCell: { width: '50%', paddingHorizontal: 14, paddingVertical: 8 },
+  grand: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.soft, borderRadius: 8, margin: 12, marginTop: 0, padding: 12 },
+});
