@@ -77,7 +77,7 @@ const ctx = {
   const u = P.parseInvoice(rows, { ...ctx, products: [] });
   eq('unknown products are listed', u.unknown.map(x => [x.hsn, x.ean, x.model, x.category, x.brand, x.subcategory]),
     [['85171300', EAN, 'OPPO F35 5G 6/128GB Wave Blue', 'phone', 'OPPO', null], ['851830', '', 'boAt Airdopes 141 TWS Earbuds', 'accessory', '', 'Headset']]);
-  eq('unknown products are a problem', u.problems, ['2 product(s) on this invoice are not in your Products list. Add their details below.']);
+  eq('unknown products are a problem', u.problems, ['2 product(s) on this invoice are new. Check their details in the item list; they are added to your Products list when you save.']);
 }
 const r = P.parseInvoice(rows, ctx);
 
@@ -281,7 +281,7 @@ if (pb) {
   eq('total, goods, fee with its own name only (PB)', [q.total, q.goodsTotal, q.charges], [4199, 4190, [{ name: 'Convenience Fee', amount: 9 }]]);
   eq('new product to add: accessory, power bank from HSN 8507 (PB)', q.unknown.map(u => [u.hsn, u.ean, u.article_no, u.model, u.category, u.subcategory]),
     [['85076000', '8902901196795', '494749141', 'Reconnect PB1013', 'accessory', 'Power bank']]);
-  eq('only the new-product note (PB)', q.problems, ['1 product(s) on this invoice are not in your Products list. Add their details below.']);
+  eq('only the new-product note (PB)', q.problems, ['1 product(s) on this invoice are new. Check their details in the item list; they are added to your Products list when you save.']);
   eq('unknown line keeps its text and amount, for a Fee (PB)', [q.unknown[0].match, q.unknown[0].amount], ['reconnect pb1013', 4190]);
 
   // marked as a Fee on the invoice page: it is a service charge from then on, never stock

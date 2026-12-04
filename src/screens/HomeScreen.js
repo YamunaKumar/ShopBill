@@ -35,8 +35,8 @@ export default function HomeScreen({ navigation }) {
     <ScrollView style={s.screen}>
       {st && (
         <Card style={{ backgroundColor: C.mainSoft }}>
-          <Text style={{ fontSize: 18, fontWeight: '700', color: C.ink }}>{st.sh.name}</Text>
-          <Text style={s.mute}>GSTIN {st.sh.gstin || 'not set'}</Text>
+          <Text style={{ fontSize: 18, fontWeight: '700', color: C.ink }}>{st.sh?.name || 'No shop added yet'}</Text>
+          <Text style={s.mute}>GSTIN {st.sh?.gstin || 'not set'}</Text>
           <View style={{ height: 8 }} />
           <Text style={{ color: C.ink }}>In stock: {st.phones} phone(s) · {st.tvs} TV(s) · {st.acc} accessory item(s)</Text>
           <Text style={{ color: C.ink }}>Sales today: {st.sales.n} · Rs. {money(st.sales.t)}</Text>

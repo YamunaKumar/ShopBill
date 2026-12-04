@@ -4,13 +4,11 @@ import { DEFAULT_SUB, INCH_OPTIONS, RAM_OPTIONS, STORAGE_OPTIONS, SUBCATS, catLa
 import { luhnValid } from './invoiceParse';
 import { money } from './invoice';
 import Scanner from './Scanner';
-import OcrScanner from './OcrScanner';
-import { findManufacturer } from './db';
 import { Btn, Card, Chip, Field, s, C } from './ui';
 
 // One product of the supplier invoice (same description + EAN on the PDF), opened from the item list and shown as ONE
 // item card:
-//  - header: the model name, then the box-label camera, the pencil (edit the product details) and the trash
+//  - header: the model name, then the pencil (edit the product details) and the trash
 //    (delete the product from the invoice);
 //  - Information (Phone / TV / Accessory / ...): the details common to every unit, once, as a two-column grid;
 //  - Price Information: quantity (fixed), purchased price per unit (fixed), selling price per unit (editable, the same
@@ -32,17 +30,17 @@ const unitOf = r => ({ imei: str(r.imei), imei2: str(r.imei2), serial: str(r.ser
 const imeiFixed = r => !!r.imei && (r.imeiLocked || r.saved); // read from the PDF, or saved
 
 // canDelete: false on a saved invoice (its stock is deleted with the whole invoice)
-export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose, canDelete = true }) {
+// readOnly: view only (a sold item on a customer invoice): no pencil, trash, typing or Save
+export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose, canDelete = true, title = 'Invoice item', readOnly = false }) {
   const first = items && items[0];
   const anySaved = !!items && items.some(r => r.saved);
   const [info, setInfo] = useState(() => (first ? infoOf(first) : {}));
   const [units, setUnits] = useState(() => Object.fromEntries((items || []).map(r => [r.uid, unitOf(r)])));
   const [sell, setSell] = useState(() => (first ? str(Number(first.price) || Number(first.rate) || '') : ''));
-  const [editInfo, setEditInfo] = useState(!anySaved); // first entry: editable; after saving, the pencil opens it
+  const [editInfo, setEditInfo] = useState(!anySaved && !readOnly); // first entry: editable; after saving, the pencil opens it
   const [openUnit, setOpenUnit] = useState(null); // the phone whose IMEI 2 / serial number boxes are open
   const [dirty, setDirty] = useState(false);
   const [scanFor, setScanFor] = useState(null); // { uid, k: 'imei' | 'imei2' }
-  const [ocr, setOcr] = useState(false);
 
   // keep one draft per unit (a unit may have been removed)
   useEffect(() => {
@@ -114,25 +112,6 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
       { text: 'Leave', style: 'destructive', onPress: onClose },
     ]);
   };
-  // the box label: model, brand, colour (phones: RAM); manufacturer from the Brand list; the MRP as the selling price
-  const onBox = async (pr, text) => {
-    setOcr(false);
-    if (!pr) return Alert.alert('Could not read the label', `${text || 'Unknown error'}\n\nTry again in better light.`);
-    const got = [];
-    const n = { ...info };
-    const put = (k, v, label) => { if (v) { n[k] = v; got.push(label); } };
-    put('name', pr.model, 'model');
-    put('brand', pr.brand, 'brand');
-    put('manufacturer', pr.brand ? await findManufacturer(pr.brand) : null, 'manufacturer');
-    put('color', pr.color, 'colour');
-    if (phone) put('ram', pr.ram, 'RAM');
-    if (pr.mrp) { setSell(String(pr.mrp)); got.push('selling price (MRP)'); }
-    if (got.length) {
-      setInfo(n); setEditInfo(true); setDirty(true);
-      Alert.alert('Label read', `Filled: ${got.join(', ')}. Check them, then tap Save.`);
-    } else Alert.alert('Nothing recognised', text ? 'Text was read but no model, brand, colour or MRP was found.' : 'No text was found. Use the torch and try again.');
-  };
-
   const pendingImei = phone ? items.filter(r => !r.imei).length : 0;
   const saved = items.filter(r => r.saved).length;
   // the two-column grid of the product details
@@ -149,7 +128,7 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
           <TouchableOpacity onPress={close} style={{ paddingHorizontal: 16, paddingVertical: 14 }}>
             <Text style={{ color: C.main, fontSize: 16, fontWeight: '600' }}>{'‹ Back'}</Text>
           </TouchableOpacity>
-          <Text style={{ flex: 1, color: C.ink, fontSize: 17, fontWeight: '700' }} numberOfLines={1}>Invoice item</Text>
+          <Text style={{ flex: 1, color: C.ink, fontSize: 17, fontWeight: '700' }} numberOfLines={1}>{title}</Text>
         </View>
         <ScrollView style={{ padding: 14 }} keyboardShouldPersistTaps="handled">
           <Card style={st.card}>
@@ -158,17 +137,14 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
               <View style={{ flex: 1 }}>
                 <Text style={st.title}>{info.name || first.name}</Text>
                 <Text style={[s.mute, { fontSize: 12 }]}>
-                  {catLabel(cat, first.subcategory)} · Saved {saved} of {items.length}{phone ? ` · IMEI pending ${pendingImei}` : ''}
+                  {catLabel(cat, first.subcategory)}{readOnly ? '' : ` · Saved ${saved} of ${items.length}${phone ? ` · IMEI pending ${pendingImei}` : ''}`}
                 </Text>
               </View>
-              <TouchableOpacity onPress={() => setOcr(true)} accessibilityLabel="Scan box label" hitSlop={8} style={st.icon}>
-                <Text style={{ fontSize: 20 }}>{'\u{1F4F7}'}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={() => setEditInfo(x => !x)} accessibilityLabel="Edit the product details" hitSlop={8}
+              {!readOnly && <TouchableOpacity onPress={() => setEditInfo(x => !x)} accessibilityLabel="Edit the product details" hitSlop={8}
                 style={[st.icon, editInfo && { backgroundColor: SHADE }]}>
                 <Text style={{ fontSize: 22, color: '#0E5A3C' }}>{'✎'}</Text>
-              </TouchableOpacity>
-              {canDelete && (
+              </TouchableOpacity>}
+              {canDelete && !readOnly && (
                 <TouchableOpacity onPress={removeAll} accessibilityLabel="Delete this item" hitSlop={8} style={st.icon}>
                   <TrashIcon color={C.warn} />
                 </TouchableOpacity>
@@ -229,7 +205,7 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
               <View style={{ padding: 10 }}>
                 <View style={s.row}>
                   <View style={{ flex: 1, marginRight: 10 }}>
-                    <Text style={st.label}>{phone ? 'Quantity (Total IMEIs)' : 'Quantity'} <Text style={{ color: C.warn }}>*</Text></Text>
+                    <Text style={st.label}>{phone ? 'Quantity (Total IMEIs)' : 'Quantity'} {!readOnly && <Text style={{ color: C.warn }}>*</Text>}</Text>
                     <Text style={[s.input, st.box]}>{qty}</Text>
                   </View>
                   <View style={{ flex: 1 }}>
@@ -239,12 +215,12 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
                 </View>
                 <View style={[s.row, { marginTop: 12, alignItems: 'flex-end' }]}>
                   <View style={{ flex: 1, marginRight: 10 }}>
-                    <Text style={st.label}>Selling Price (per unit) <Text style={{ color: C.warn }}>*</Text></Text>
-                    <View style={[s.input, st.box, { flexDirection: 'row', alignItems: 'center', paddingVertical: 0 }]}>
+                    <Text style={st.label}>Selling Price (per unit) {!readOnly && <Text style={{ color: C.warn }}>*</Text>}</Text>
+                    {readOnly ? <Text style={[s.input, st.box, st.fixed]}>{rupees(sell)}</Text> : <View style={[s.input, st.box, { flexDirection: 'row', alignItems: 'center', paddingVertical: 0 }]}>
                       <Text style={{ color: C.ink, fontSize: 15, marginRight: 6 }}>{'₹'}</Text>
                       <TextInput style={{ flex: 1, fontSize: 15, color: C.ink, paddingVertical: 8 }} value={sell} keyboardType="decimal-pad"
                         onChangeText={v => { setSell(v.replace(/[^\d.]/g, '')); setDirty(true); }} />
-                    </View>
+                    </View>}
                   </View>
                   <View style={[{ flex: 1 }, st.totalBox]}>
                     <Text style={{ color: '#1B6B34', fontWeight: '600' }}>Total Gross Price</Text>
@@ -264,7 +240,7 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
                         const main = phone ? (u.imei || 'IMEI 1 not entered') : (r.serial || '-');
                         return (
                           <View key={r.uid} style={[st.listRow, i === items.length - 1 && { borderBottomWidth: 0 }]}>
-                            <TouchableOpacity disabled={!phone} onPress={() => setOpenUnit(open ? null : r.uid)} style={{ flexDirection: 'row', alignItems: 'center' }}>
+                            <TouchableOpacity disabled={!phone || readOnly} onPress={() => setOpenUnit(open ? null : r.uid)} style={{ flexDirection: 'row', alignItems: 'center' }}>
                               <Text style={st.listNo}>{i + 1}</Text>
                               <View style={{ flex: 1 }}>
                                 <Text style={{ fontSize: 15, color: phone && !u.imei ? '#B26A00' : C.ink }}>{main}</Text>
@@ -272,7 +248,7 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
                                   <Text style={[s.mute, { fontSize: 12 }]}>{[u.imei2 && `IMEI 2 ${u.imei2}`, u.serial && `S/N ${u.serial}`].filter(Boolean).join(' · ')}</Text>
                                 )}
                               </View>
-                              {phone && <Text style={{ color: C.main }}>{open ? '▾' : '▸'}</Text>}
+                              {phone && !readOnly && <Text style={{ color: C.main }}>{open ? '▾' : '▸'}</Text>}
                             </TouchableOpacity>
                             {phone && open && (
                               <View style={{ marginTop: 8 }}>
@@ -292,13 +268,12 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
               )}
             </Section>
 
-            <Btn title="Save" onPress={save} style={{ margin: 10 }} />
+            {!readOnly && <Btn title="Save" onPress={save} style={{ margin: 10 }} />}
           </Card>
-          <Btn title="Back to the item list" kind="ghost" onPress={close} style={{ marginBottom: 40 }} />
+          <Btn title={readOnly ? 'Back' : 'Back to the item list'} kind="ghost" onPress={close} style={{ marginBottom: 40, marginTop: readOnly ? 4 : 0 }} />
         </ScrollView>
       </View>
 
-      <OcrScanner visible={ocr} onClose={() => setOcr(false)} onResult={onBox} />
       <Scanner visible={!!scanFor} onClose={() => setScanFor(null)} hint="Point at the IMEI barcode (15 digits)"
         accept={v => /^\d{15}$/.test(v)}
         onScan={v => { const f = scanFor; setScanFor(null); if (f) setU(f.uid, f.k)(v); }} />

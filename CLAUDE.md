@@ -29,7 +29,7 @@ Paste this file into the project root as `CLAUDE.md` so Claude in VS Code has fu
 **Billing (`BillingScreen`):** shop combo, buyer by 10-digit mobile (repeat-buyer autofill), search/scan items, phone lines qty 1, accessory lines have -/+ qty limited to stock, editable price, discount % or Rs (spread proportionally across lines), payment mode (Cash/UPI/Card/Finance), IGST toggle. Blocks save if shop has no GSTIN or any line price is 0.
 
 **Invoices (`InvoicesScreen`):** switch **Customer invoices | Supplier invoices**.
-- Customer: list, Print, Share PDF (A4 GST invoice).
+- Customer: 3 levels. **List** (search by invoice no/customer/shop, shop filter, date filter, sort; card shows invoice no, shop, customer, date, payment mode, amount) → **InvoiceDetailScreen** (shop, date, payment mode, customer, each sold item as its own row with qty/rate/amount, total; header: PDF, Share, ⋮ Print) → **InvoicePdfScreen** (the A4 invoice HTML in a WebView via react-native-webview; header: Download via Android Save-as, Share). Phone back button: PDF → details → list.
 - Supplier (`PurchaseScreen`): **purchase date is the main date**. Supplier identified by GSTIN (unique; known supplier autofills). Fields: supplier invoice no, optional IRN, optional printed total (must match computed total within Rs. 1). Lines: Phone (IMEI 1 = the "Batch" value on supplier invoices) or Accessory, HSN, GST %, rate incl. tax, optional selling price. CGST+SGST vs IGST decided by comparing first two digits of supplier and shop GSTIN. Duplicate (supplier, invoice no) and duplicate IMEI blocked. Saving inserts stock rows (cost = rate incl. tax, price = optional selling price or 0, purchase_date = invoice purchase date) plus `purchase_lines`.
 
 **Shop (`ShopScreen`):** GSTIN **mandatory, valid 15-char format, unique across shops**; state code auto-filled from GSTIN; "Use this shop for billing" requires a saved GSTIN.
@@ -47,7 +47,7 @@ Paste this file into the project root as `CLAUDE.md` so Claude in VS Code has fu
 
 ## 5. Key files (React Native)
 `App.js` (navigator), `src/db.js` (schema, `createInvoice`, `createPurchase`), `src/invoice.js` (calc, HTML invoice, print/share), `src/ui.js` (Field, DateTimeField, Btn, Chip, Segmented, Dropdown, ScanIconButton, Card), `src/Menu.js`, `src/catalog.js` (RAM/storage/sub-category lists), `src/dt.js` (date helpers), `src/Scanner.js`, `src/OcrScanner.js`, `src/ocrParse.js`, `src/ShopPicker.js`, `src/useShop.js`, `src/screens/*`, `scripts/gradle.js`, `android/gradle.properties` (VisionCamera code scanner on, frame processors off).
-Libraries: op-sqlite, react-native-vision-camera 4.7.3, @react-native-ml-kit/text-recognition, react-native-print / html-to-pdf / share, react-navigation v6 (native + bottom-tabs), react-native-screens, safe-area-context. `.npmrc` has `legacy-peer-deps=true`.
+Libraries: op-sqlite, react-native-vision-camera 4.7.3, @react-native-ml-kit/text-recognition, react-native-print / html-to-pdf / share, react-native-webview (invoice PDF view), react-navigation v6 (native + bottom-tabs), react-native-screens, safe-area-context. `.npmrc` has `legacy-peer-deps=true`.
 
 ## 6. Build and run (Windows)
 - Keep the project in a **short path** (e.g. `E:\ShopBill`) to avoid long-path codegen errors; use `npm ci`/`npm install`.

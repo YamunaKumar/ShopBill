@@ -553,7 +553,7 @@ export function parseInvoice(rawRows, ctx) {
       if (same(lines[j])) { a.qty += lines[j].qty; lines.splice(j, 1); }
     }
   }
-  if (unknown.length) problems.push(`${unknown.length} product(s) on this invoice are not in your Products list. Add their details below.`);
+  if (unknown.length) problems.push(`${unknown.length} product(s) on this invoice are new. Check their details in the item list; they are added to your Products list when you save.`);
   const imeisSeen = lines.flatMap(l => [l.imei, l.imei2]).filter(Boolean);
   if (new Set(imeisSeen).size !== imeisSeen.length) problems.push('The same IMEI appears twice on the invoice.');
   const serialsSeen = lines.map(l => l.serial).filter(Boolean);

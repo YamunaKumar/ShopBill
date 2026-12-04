@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View, StyleSheet, Modal, ScrollView } from 'react-native';
+import Calendar, { CalendarIcon } from './Calendar';
 
 // btn: the colour of every button (filled, outline, selected tab / chip)
 export const C = { ink: '#16212B', bg: '#F1F3F2', card: '#FFFFFF', line: '#D5DAD8', main: '#0E5A4E', btn: '#0A8F78', mainSoft: '#DCEDE9', warn: '#B3261E', mute: '#5F6B66' };
@@ -10,18 +11,22 @@ export const Field = ({ label, style, ...p }) => (
     <TextInput style={s.input} placeholderTextColor="#9AA5A0" {...p} />
   </View>
 );
-// Date and time typed as YYYY-MM-DD HH:mm, with a Now button.
-export const DateTimeField = ({ label, value, onChange, style }) => (
-  <View style={[{ marginBottom: 10 }, style]}>
-    <Text style={s.label}>{label}</Text>
-    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-      <TextInput style={[s.input, { flex: 1, marginRight: 8 }]} value={value} onChangeText={onChange} placeholder="YYYY-MM-DD HH:mm" placeholderTextColor="#9AA5A0" />
-      <TouchableOpacity onPress={() => onChange(require('./dt').fmtInput())} style={{ paddingVertical: 9, paddingHorizontal: 14, borderWidth: 1, borderColor: C.btn, borderRadius: 6 }}>
-        <Text style={{ color: C.btn, fontWeight: '600' }}>Now</Text>
-      </TouchableOpacity>
+// Date and time field: typed as YYYY-MM-DD HH:mm, or picked with the calendar icon (opens on the date in the field).
+export function DateTimeField({ label, value, onChange, style }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={[{ marginBottom: 10 }, style]}>
+      <Text style={s.label}>{label}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <TextInput style={[s.input, { flex: 1, marginRight: 8 }]} value={value} onChangeText={onChange} placeholder="YYYY-MM-DD HH:mm" placeholderTextColor="#9AA5A0" />
+        <TouchableOpacity onPress={() => setOpen(true)} accessibilityLabel="Open the calendar" style={{ paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: C.btn, borderRadius: 6 }}>
+          <CalendarIcon />
+        </TouchableOpacity>
+      </View>
+      <Calendar visible={open} value={value} onPick={v => { setOpen(false); onChange(v); }} onClose={() => setOpen(false)} />
     </View>
-  </View>
-);
+  );
+}
 export const Btn = ({ title, onPress, kind = 'main', style, disabled }) => (
   <TouchableOpacity disabled={disabled} onPress={onPress}
     style={[s.btn, kind === 'ghost' && s.ghost, kind === 'danger' && { backgroundColor: C.warn }, disabled && { opacity: 0.4 }, style]}>
