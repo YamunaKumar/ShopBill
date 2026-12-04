@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { DEFAULT_SUB, RAM_OPTIONS, STORAGE_OPTIONS, SUBCATS, catLabel } from './catalog';
+import { DEFAULT_SUB, INCH_OPTIONS, RAM_OPTIONS, STORAGE_OPTIONS, SUBCATS, catLabel, guessInch } from './catalog';
 import { luhnValid } from './invoiceParse';
 import { money } from './invoice';
 import Scanner from './Scanner';
@@ -26,11 +26,13 @@ const str = v => (v === null || v === undefined ? '' : String(v));
 const num = v => Number(v) || 0;
 const rupees = v => `₹ ${money(num(v))}`;
 const infoOf = r => ({ name: str(r.name), brand: str(r.brand), manufacturer: str(r.manufacturer), color: str(r.color), storage: str(r.storage),
+  inch: str(r.inch) || (r.category === 'tv' ? guessInch(r.name) : ''),
   ram: str(r.ram), subcategory: r.subcategory || DEFAULT_SUB });
 const unitOf = r => ({ imei: str(r.imei), imei2: str(r.imei2), serial: str(r.serial) });
 const imeiFixed = r => !!r.imei && (r.imeiLocked || r.saved); // read from the PDF, or saved
 
-export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose }) {
+// canDelete: false on a saved invoice (its stock is deleted with the whole invoice)
+export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose, canDelete = true }) {
   const first = items && items[0];
   const anySaved = !!items && items.some(r => r.saved);
   const [info, setInfo] = useState(() => (first ? infoOf(first) : {}));
@@ -49,7 +51,7 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
   }, [items]);
 
   if (!first) return null;
-  const cat = first.category, phone = cat === 'phone', acc = cat === 'accessory';
+  const cat = first.category, phone = cat === 'phone', acc = cat === 'accessory', tv = cat === 'tv';
   const qty = items.reduce((t, r) => t + (parseInt(r.qty, 10) || 0), 0);
   const total = qty * num(sell);
 
@@ -87,7 +89,8 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
       const pt = { saved: true, price: String(num(sell)), priceTyped: true };
       if (phone) Object.assign(pt, { imei: u.imei.trim(), imei2: u.imei2.trim(), serial: u.serial.trim() });
       if (editInfo) {
-        Object.assign(pt, { name: info.name.trim(), brand: info.brand.trim(), manufacturer: info.manufacturer.trim(), color: info.color.trim(),
+        Object.assign(pt, { name: info.name.trim(), brand: info.brand.trim(), manufacturer: info.manufacturer.trim(),
+          color: tv ? r.color : info.color.trim(), inch: tv ? info.inch.trim() : r.inch,
           storage: phone ? info.storage.trim() : r.storage, ram: phone ? info.ram.trim() : r.ram, subcategory: acc ? info.subcategory : r.subcategory });
       }
       patches[r.uid] = pt;
@@ -133,7 +136,8 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
   const pendingImei = phone ? items.filter(r => !r.imei).length : 0;
   const saved = items.filter(r => r.saved).length;
   // the two-column grid of the product details
-  const cells = [['Brand', info.brand], ['Colour', info.color]];
+  // TVs: Inch instead of Colour
+  const cells = [['Brand', info.brand], tv ? ['Inch', info.inch ? `${info.inch} Inch` : ''] : ['Colour', info.color]];
   if (phone) cells.push(['Memory', info.storage], ['RAM', info.ram]);
   if (acc) cells.push(['Accessory type', info.subcategory]);
   const unitWord = phone ? 'IMEI Numbers' : 'Serial Numbers';
@@ -161,12 +165,14 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
                 <Text style={{ fontSize: 20 }}>{'\u{1F4F7}'}</Text>
               </TouchableOpacity>
               <TouchableOpacity onPress={() => setEditInfo(x => !x)} accessibilityLabel="Edit the product details" hitSlop={8}
-                style={[st.icon, editInfo && { backgroundColor: '#E3ECFB' }]}>
-                <Text style={{ fontSize: 22, color: '#1F4FA3' }}>{'✎'}</Text>
+                style={[st.icon, editInfo && { backgroundColor: SHADE }]}>
+                <Text style={{ fontSize: 22, color: '#0E5A3C' }}>{'✎'}</Text>
               </TouchableOpacity>
-              <TouchableOpacity onPress={removeAll} accessibilityLabel="Delete this item" hitSlop={8} style={st.icon}>
-                <TrashIcon color={C.warn} />
-              </TouchableOpacity>
+              {canDelete && (
+                <TouchableOpacity onPress={removeAll} accessibilityLabel="Delete this item" hitSlop={8} style={st.icon}>
+                  <TrashIcon color={C.warn} />
+                </TouchableOpacity>
+              )}
             </View>
 
             {/* product details, once for all units */}
@@ -176,8 +182,15 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
                   <Field label="Model name" value={info.name} onChangeText={setI('name')} />
                   <View style={s.row}>
                     <Field style={{ flex: 1, marginRight: 8 }} label="Brand" value={info.brand} onChangeText={setI('brand')} />
-                    <Field style={{ flex: 1 }} label="Colour" value={info.color} onChangeText={setI('color')} />
+                    {tv
+                      ? <Field style={{ flex: 1 }} label="Inch" value={info.inch} onChangeText={v => setI('inch')(v.replace(/[^\d.]/g, ''))} keyboardType="number-pad" />
+                      : <Field style={{ flex: 1 }} label="Colour" value={info.color} onChangeText={setI('color')} />}
                   </View>
+                  {tv && (
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
+                      {INCH_OPTIONS.map(x => <Chip key={x} title={`${x} Inch`} on={info.inch === x} onPress={() => setI('inch')(x)} />)}
+                    </ScrollView>
+                  )}
                   {acc && (
                     <View>
                       <Text style={s.label}>Accessory type</Text>
@@ -334,7 +347,7 @@ export const TrashIcon = ({ color, size = 22 }) => {
   );
 };
 
-const LINE = '#DCE3EA', SHADE = '#E3ECFB', NAVY = '#14213D';
+const LINE = '#DCE3EA', SHADE = '#E2F1EB', NAVY = '#14213D';
 const st = StyleSheet.create({
   card: { padding: 0, overflow: 'hidden' },
   header: { flexDirection: 'row', alignItems: 'center', padding: 14, borderBottomWidth: 1, borderColor: LINE },
@@ -342,7 +355,7 @@ const st = StyleSheet.create({
   icon: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, alignItems: 'center', justifyContent: 'center', marginLeft: 2 },
   section: { borderWidth: 1, borderColor: LINE, borderRadius: 10, marginHorizontal: 10, marginTop: 12, overflow: 'hidden', backgroundColor: '#fff' },
   secHead: { flexDirection: 'row', alignItems: 'center', backgroundColor: SHADE, paddingHorizontal: 10, paddingVertical: 10 },
-  secHeadSmall: { backgroundColor: '#EDF2F8', paddingVertical: 8 },
+  secHeadSmall: { backgroundColor: SHADE, paddingVertical: 8 },
   arrowBox: { width: 20, height: 20, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
   secTitle: { fontWeight: '800', color: NAVY, fontSize: 17 },
   grid: { flexDirection: 'row', flexWrap: 'wrap' },

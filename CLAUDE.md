@@ -71,3 +71,10 @@ Amar Communications Oppo (GSTIN 33BYFPN4517H1ZI) to Sree Velan Mobiles (33BZOPB2
 
 ## 10. Style notes for working with Yamuna
 Plain-language replies; she wants a **flowchart first** for new features, then the code, changes made in the existing project (not a new one), delivered as a zip she can drop into VS Code. Shop uses A4 printer. Windows PC.
+
+## 11. UI colour scheme (use on every new or redesigned screen)
+- **Section headers** (collapsible): background **#E2F1EB** (RGB 226, 241, 235); title dark navy `#14213D`; icon, pencil and chevron dark green `#0E5A3C`.
+- **All buttons: #0A8F78**: filled buttons, outline buttons (border + text), selected tabs/segments and chips. Set once as `C.btn` in `src/ui.js`.
+- **Totals / amounts to highlight:** green text `#1B7A3E` on `#DDF3E2`; info banners and strips `#E6F4EA`.
+- **Icons:** pencil ✎ for edit and a red outline trash (`TrashIcon` in `src/ImportGroup.js`) for delete, no circles around icons; delete always asks Yes/No.
+- **Reuse** `GSection`, `Tile`, `Badge` and the `G` colours from `src/InvoiceUI.js`, and `Btn` from `src/ui.js`, instead of new colours.

@@ -18,3 +18,12 @@ export const itemTypeOf = (category, sub) => (category === 'phone' ? 'Smartphone
   Headset: 'Earphones / headphones / earbuds', Charger: 'Charger / adapter', 'Power bank': 'Power bank',
 }[sub] || null));
 export const validEan = v => /^\d{8,13}$/.test((v || '').trim());
+// TVs: the screen size in inches instead of a colour. Guessed from the model name ("NVY 32 NVA32SNR1" -> 32).
+export const INCH_OPTIONS = ['24', '32', '40', '43', '50', '55', '65', '75', '85'];
+export const guessInch = name => {
+  const t = String(name || '');
+  const cm = t.match(/(\d{2,3})\s*cm\b/i); // "108 cm" = 43 inch
+  if (cm) return String(Math.round(Number(cm[1]) / 2.54));
+  const m = t.match(/(\d{2,3})\s*(?:inch|in\b|"|\u201D)/i) || t.match(/\b([2-9]\d)\b/);
+  return m ? m[1] : '';
+};

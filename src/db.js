@@ -50,7 +50,7 @@ async function init() {
     const have = (await d.getAllAsync(`PRAGMA table_info(${table})`)).map(c => c.name);
     for (const [name, type] of wanted) if (!have.includes(name)) await d.execAsync(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
   };
-  await addCols('inventory', [['brand', 'TEXT'], ['color', 'TEXT'], ['exp_date', 'TEXT'], ['mrp', 'REAL'], ['imei2', 'TEXT'], ['shop_id', 'INTEGER'], ['ram', 'TEXT'], ['storage', 'TEXT'], ['category', 'TEXT'], ['subcategory', 'TEXT'], ['purchase_date', 'TEXT'], ['product_id', 'INTEGER']]);
+  await addCols('inventory', [['brand', 'TEXT'], ['color', 'TEXT'], ['exp_date', 'TEXT'], ['mrp', 'REAL'], ['imei2', 'TEXT'], ['shop_id', 'INTEGER'], ['ram', 'TEXT'], ['storage', 'TEXT'], ['category', 'TEXT'], ['subcategory', 'TEXT'], ['purchase_date', 'TEXT'], ['product_id', 'INTEGER'], ['inch', 'TEXT']]);
   await addCols('invoice_lines', [['imei2', 'TEXT']]);
   await addCols('purchase_lines', [['disc', 'REAL']]);
   // A product is one HSN + one barcode (EAN / Article No.). Older databases had the barcode alone as the unique key:
@@ -206,11 +206,11 @@ export async function createPurchase({ shop: shopArg, supplier, invoiceNo, irn, 
       const pid = l.ean ? await upsertProduct(d, { ean: l.ean, article_no: l.article_no, model: l.name, category: l.category, subcategory: acc ? l.subcategory : null,
         brand: l.brand, manufacturer: l.manufacturer, hsn: l.hsn, gst_rate: l.gst_rate, ram: l.ram, storage: l.storage, color: l.color }) : null;
       const inv = await d.runAsync(
-        `INSERT INTO inventory(name,hsn,gst_rate,imei,imei2,serial,cost,price,qty,added_on,purchase_date,brand,color,ram,storage,mrp,shop_id,category,subcategory,product_id)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO inventory(name,hsn,gst_rate,imei,imei2,serial,cost,price,qty,added_on,purchase_date,brand,color,ram,storage,mrp,shop_id,category,subcategory,product_id,inch)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [l.name, l.hsn, l.gst_rate, phone ? (l.imei || null) : null, phone ? (l.imei2 || null) : null, l.serial || null,
          (l.rate * qty - (l.disc || 0)) / qty, l.price || 0, qty, purchaseDate, purchaseDate, l.brand || null, l.color || null, phone ? (l.ram || null) : null,
-         phone ? (l.storage || null) : null, Number(l.mrp) || null, shop.id, l.category, acc ? l.subcategory : null, pid || l.product_id || null]);
+         phone ? (l.storage || null) : null, Number(l.mrp) || null, shop.id, l.category, acc ? l.subcategory : null, pid || l.product_id || null, l.category === 'tv' ? (l.inch || null) : null]);
       await d.runAsync(
         'INSERT INTO purchase_lines(purchase_id,inventory_id,name,category,subcategory,hsn,gst_rate,qty,rate,imei,imei2,disc) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
         [id, inv.lastInsertRowId, l.name, l.category, phone ? null : l.subcategory, l.hsn, l.gst_rate, qty, l.rate, phone ? (l.imei || null) : null, phone ? (l.imei2 || null) : null, l.disc || 0]);

@@ -54,7 +54,7 @@ export default function ShopScreen({ onChanged }) {
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginBottom: 8 }}>
         {shops.map(x => (
           <TouchableOpacity key={x.id} onPress={() => setF(x)}
-            style={[s.chip, f.id === x.id && { borderColor: C.main, borderWidth: 2 }, { marginBottom: 8 }]}>
+            style={[s.chip, f.id === x.id && { borderColor: C.btn, borderWidth: 2 }, { marginBottom: 8 }]}>
             <Text style={{ color: C.ink }}>{x.name}{x.active ? '  (billing now)' : ''}</Text>
           </TouchableOpacity>
         ))}

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View, StyleSheet, Modal, ScrollView } from 'react-native';
 
-export const C = { ink: '#16212B', bg: '#F1F3F2', card: '#FFFFFF', line: '#D5DAD8', main: '#0E5A4E', mainSoft: '#DCEDE9', warn: '#B3261E', mute: '#5F6B66' };
+// btn: the colour of every button (filled, outline, selected tab / chip)
+export const C = { ink: '#16212B', bg: '#F1F3F2', card: '#FFFFFF', line: '#D5DAD8', main: '#0E5A4E', btn: '#0A8F78', mainSoft: '#DCEDE9', warn: '#B3261E', mute: '#5F6B66' };
 
 export const Field = ({ label, style, ...p }) => (
   <View style={[{ marginBottom: 10 }, style]}>
@@ -15,8 +16,8 @@ export const DateTimeField = ({ label, value, onChange, style }) => (
     <Text style={s.label}>{label}</Text>
     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
       <TextInput style={[s.input, { flex: 1, marginRight: 8 }]} value={value} onChangeText={onChange} placeholder="YYYY-MM-DD HH:mm" placeholderTextColor="#9AA5A0" />
-      <TouchableOpacity onPress={() => onChange(require('./dt').fmtInput())} style={{ paddingVertical: 9, paddingHorizontal: 14, borderWidth: 1, borderColor: C.main, borderRadius: 6 }}>
-        <Text style={{ color: C.main, fontWeight: '600' }}>Now</Text>
+      <TouchableOpacity onPress={() => onChange(require('./dt').fmtInput())} style={{ paddingVertical: 9, paddingHorizontal: 14, borderWidth: 1, borderColor: C.btn, borderRadius: 6 }}>
+        <Text style={{ color: C.btn, fontWeight: '600' }}>Now</Text>
       </TouchableOpacity>
     </View>
   </View>
@@ -24,11 +25,11 @@ export const DateTimeField = ({ label, value, onChange, style }) => (
 export const Btn = ({ title, onPress, kind = 'main', style, disabled }) => (
   <TouchableOpacity disabled={disabled} onPress={onPress}
     style={[s.btn, kind === 'ghost' && s.ghost, kind === 'danger' && { backgroundColor: C.warn }, disabled && { opacity: 0.4 }, style]}>
-    <Text style={[s.btnT, kind === 'ghost' && { color: C.main }]}>{title}</Text>
+    <Text style={[s.btnT, kind === 'ghost' && { color: C.btn }]}>{title}</Text>
   </TouchableOpacity>
 );
 export const Chip = ({ title, on, onPress }) => (
-  <TouchableOpacity onPress={onPress} style={[s.chip, on && { backgroundColor: C.main, borderColor: C.main }]}>
+  <TouchableOpacity onPress={onPress} style={[s.chip, on && { backgroundColor: C.btn, borderColor: C.btn }]}>
     <Text style={{ color: on ? '#fff' : C.ink }}>{title}</Text>
   </TouchableOpacity>
 );
@@ -37,7 +38,7 @@ export const Segmented = ({ value, options, onSelect }) => (
   <View style={{ flexDirection: 'row', backgroundColor: '#E3E8E6', borderRadius: 8, padding: 3, marginBottom: 12 }}>
     {options.map(o => (
       <TouchableOpacity key={o.id} onPress={() => onSelect(o.id)} accessibilityRole="button"
-        style={{ flex: 1, paddingVertical: 9, borderRadius: 6, alignItems: 'center', backgroundColor: value === o.id ? C.main : 'transparent' }}>
+        style={{ flex: 1, paddingVertical: 9, borderRadius: 6, alignItems: 'center', backgroundColor: value === o.id ? C.btn : 'transparent' }}>
         <Text style={{ fontWeight: '700', color: value === o.id ? '#fff' : C.ink }}>{o.label}</Text>
       </TouchableOpacity>
     ))}
@@ -90,8 +91,8 @@ export const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.bg, padding: 14 },
   label: { fontSize: 12, color: C.mute, marginBottom: 3 },
   input: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.line, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, fontSize: 15, color: C.ink },
-  btn: { backgroundColor: C.main, borderRadius: 6, paddingVertical: 11, paddingHorizontal: 14, alignItems: 'center' },
-  ghost: { backgroundColor: 'transparent', borderWidth: 1, borderColor: C.main },
+  btn: { backgroundColor: C.btn, borderRadius: 6, paddingVertical: 11, paddingHorizontal: 14, alignItems: 'center' },
+  ghost: { backgroundColor: 'transparent', borderWidth: 1, borderColor: C.btn },
   btnT: { color: '#fff', fontWeight: '600', fontSize: 15 },
   chip: { borderWidth: 1, borderColor: C.line, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6, marginRight: 8, backgroundColor: '#fff' },
   card: { backgroundColor: C.card, borderRadius: 8, padding: 12, marginBottom: 10, borderWidth: 1, borderColor: C.line },

@@ -58,7 +58,7 @@ instanceKlass org/gradle/problems/buildtree/ProblemStream$StackTraceTransformer
 instanceKlass org/gradle/internal/featurelifecycle/LoggingDeprecatedFeatureHandler
 instanceKlass org/gradle/internal/featurelifecycle/FeatureHandler
 instanceKlass org/gradle/internal/deprecation/DeprecationMessageBuilder
-instanceKlass org/gradle/internal/deprecation/DeprecationLogger
+instanceKlass org/gradle/internal/deprecation/  
 instanceKlass  @bci org/gradle/tooling/internal/provider/action/BuildActionSerializer$StartParameterSerializer write (Lorg/gradle/internal/serialize/Encoder;Lorg/gradle/api/internal/StartParameterInternal;)V 105 <appendix> member <vmtarget> ; # org/gradle/tooling/internal/provider/action/BuildActionSerializer$StartParameterSerializer$$Lambda+0x0000022a811826a0
 instanceKlass org/gradle/launcher/daemon/client/DaemonClientConnection
 instanceKlass org/gradle/internal/serialize/Serializers$StatefulSerializerAdapter$2
