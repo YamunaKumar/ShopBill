@@ -1,0 +1,39 @@
+# Every push to the cloud-sync branch is merged into main automatically, then the web app is published
+# (the "Publish web app" workflow, pages.yml, is started on main).
+# If the merge has a conflict, this run fails (red X in the Actions tab) and main is left unchanged.
+name: Merge cloud-sync into main and publish
+
+on:
+  push:
+    branches: [cloud-sync]
+
+permissions:
+  contents: write   # push the merge to main
+  actions: write    # start the publish workflow
+
+concurrency:
+  group: auto-merge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Merge cloud-sync into main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin cloud-sync
+          git merge --no-edit origin/cloud-sync -m "Auto-merge cloud-sync into main"
+          git push origin main
+
+      # A push made by this workflow does not start other workflows by itself, so start publishing here.
+      - name: Publish the web app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --ref main

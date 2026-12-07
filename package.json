@@ -19,6 +19,9 @@
     "@react-navigation/bottom-tabs": "^6.6.1",
     "@react-navigation/native": "^6.1.18",
     "@supabase/supabase-js": "^2.120.0",
+    "@zxing/browser": "^0.2.1",
+    "@zxing/library": "^0.23.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "18.3.1",
     "react-dom": "^18.3.1",
     "react-native": "0.76.5",
@@ -31,7 +34,8 @@
     "react-native-vision-camera": "4.7.3",
     "react-native-web": "^0.21.4",
     "react-native-webview": "^13.12.5",
-    "sql.js": "^1.17.0"
+    "sql.js": "^1.17.0",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",

@@ -51,6 +51,10 @@ Deno.serve(async req => {
     const res = await fetch(url, { headers: { Accept: 'application/json' } });
     const j = await res.json().catch(() => null);
     if (!res.ok || !j) return reply({ error: `GST service did not answer (${res.status}).` }, 502);
+    if (/api_?key|credit|balance|quota/i.test(txt(j.errorCode) + ' ' + txt(j.message))) {
+      // the service refused the key (wrong key, or no lookups left): a set-up problem, not a wrong GSTIN
+      return reply({ error: `GST lookup service: ${txt(j.message) || txt(j.errorCode)} Check GST_API_KEY in Supabase > Edge Functions > Secrets, and the balance on the GST service.` }, 500);
+    }
     if (j.flag === false || j.success === false || j.error) {
       return reply({ error: txt(j.message || j.error?.message || j.error) || 'GSTIN not found.' }, 404);
     }

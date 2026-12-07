@@ -61,8 +61,12 @@ Paste this file into the project root as `CLAUDE.md` so Claude in VS Code has fu
 
 ## 4c. PWA (browser version, phase 2)
 - Same `App.js` + `src/` drawn with react-native-web, built by Vite 8 (`vite.config.mjs`, root `web/`). `npm run web` (try at http://localhost:5173), `npm run build:web` -> `dist-web/` (static site: Netlify Drop / Vercel).
-- `*.web.js` files replace the phone file: `src/Scanner.web.js` (USB barcode scanner or typing + Enter), `src/OcrScanner.web.js` (label scan: phone only).
+- `*.web.js` files replace the phone file. Rule (Yamuna, 2026-12-07): never hide import options on the web; only camera scanning depends on mode: installed PWA (display-mode standalone) = camera on, normal browser tab = typing / USB scanner.
+  - `src/Scanner.web.js`: PWA + camera -> zxing camera barcode scan (torch if available) plus the typing/USB box; browser tab -> typing/USB box only.
+  - `src/OcrScanner.web.js`: PWA -> camera photo + tesseract.js (eng data downloaded on first use) -> `parseBoxText`; browser tab -> message.
+  - Supplier PDF import on web: `src/pdfRead.web.js` (file chooser + pdf.js text via `src/pdfTextRows.js`, same row shape as ML Kit; verified identical parse on `samples/Phone.pdf` vs `Phone.ocr.json`). Scanned (image-only) PDFs have no text -> message to use the phone app. Phone reader moved to `src/pdfRead.js`.
 - `web/shims/`: `opsqlite.js` = op-sqlite API on sql.js, whole DB saved to IndexedDB (debounced after writes, on hide/close), one tab only (Web Locks; second tab shows "already open"); `print.js` = print / Share / Save via the browser print window ("Save as PDF"); supplier PDF import is phone-only; webview = iframe; RN internals used by react-native-screens stubbed. `web/polyfills.js`: `Alert.alert` as a dialog, BackHandler no-op.
+- Publishing: GitHub Pages (https://yamunakumar.github.io/ShopBill/). `.github/workflows/auto-merge.yml`: every push to `cloud-sync` is merged into `main` by the bot, which then starts `pages.yml` (build + deploy) with `gh workflow run` (a bot push alone does not trigger workflows). Merge conflict = failed run, main unchanged. Pushing `main` directly also publishes.
 - `web/public`: manifest, `sw.js` (offline start; Supabase never cached), icons. Data in the browser is separate per browser/PC; it fills from the cloud on first sync.
 - Tested in headless Chrome: Home, menu, Stock add, New bill -> invoice saved -> invoice view, data kept after reload, Alert dialogs, second-tab message. Not yet tested: sign-in + sync with the real project from the browser, printing on the A4 printer.
 
