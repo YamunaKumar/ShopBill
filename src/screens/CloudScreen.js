@@ -6,7 +6,7 @@ import { fmtShow } from '../dt';
 import { GSection, G } from '../InvoiceUI';
 import { Btn, Dropdown, Field, s, C } from '../ui';
 import {
-  cleanProjectUrl, cloudConfig, currentMember, lastEmail, inviteStaff, inviteStaffPhone, linkPhone, onSyncStatus, saveCloudConfig, signIn, signOut, signUp,
+  cleanProjectUrl, cloudConfig, currentMember, eraseThisDevice, lastEmail, inviteStaff, inviteStaffPhone, linkPhone, onSyncStatus, saveCloudConfig, signIn, signOut, signUp,
   signedInUser, staffList, syncNow, verifyLinkPhone,
 } from '../sync';
 
@@ -91,6 +91,11 @@ export default function CloudScreen() {
               <Text style={s.mute}>{member ? (member.role === 'owner' ? 'Owner: all shops' : `Staff: ${shopName(member.shop_uid)}`) : ''}</Text>
               <Btn title="Sign out" kind="ghost" onPress={() => Alert.alert('Sign out', 'Stop syncing on this device? The data stays on the phone.', [
                 { text: 'No', style: 'cancel' }, { text: 'Yes', style: 'destructive', onPress: () => run(signOut) }])} style={{ marginTop: 10 }} />
+              <Btn title="Erase data on this device" kind="danger" disabled={busy} style={{ marginTop: 10 }}
+                onPress={() => Alert.alert('Erase data on this device?',
+                  'All shops, stock, bills, buyers, supplier invoices and transfers on this device are deleted, and you are logged out. The cloud is NOT changed by this. Use it for a fresh start, after clearing the cloud in Supabase.',
+                  [{ text: 'No', style: 'cancel' }, { text: 'Yes, erase', style: 'destructive', onPress: () => Alert.alert('Are you sure?', 'This cannot be undone.', [
+                    { text: 'No', style: 'cancel' }, { text: 'Erase now', style: 'destructive', onPress: () => run(eraseThisDevice) }]) }])} />
               {!me.phone && (
                 <View style={{ marginTop: 14 }}>
                   <Text style={st2.big}>Add your mobile number</Text>

@@ -185,6 +185,26 @@ export async function signUp(email, password) {
   if (r.error) throw new Error(r.error.message);
   return !!r.data.session; // false: Supabase sent a confirmation e-mail first
 }
+// Fresh start on this device: delete the shop's data (shops, stock, bills, buyers, supplier invoices, transfers,
+// own categories) WITHOUT telling the cloud (the sync triggers are quiet meanwhile), forget the sync position and
+// log out. The built-in brand and HSN lists stay. The cloud itself is cleared separately (SQL in Supabase).
+const ERASE_TABLES = ['invoice_lines', 'invoices', 'transfer_lines', 'transfers', 'purchase_lines', 'purchases', 'suppliers',
+  'inventory', 'products', 'customers', 'subcats', 'categories', 'fees', 'shops', 'sync_deleted', 'sync_fkfix'];
+const KEEP_TABLES = ['brands', 'hsn_master']; // starting lists: sent to the cloud again at the next sync
+export async function eraseThisDevice() {
+  const d = await db();
+  const have = (await d.getAllAsync("SELECT name FROM sqlite_master WHERE type='table'")).map(r => r.name);
+  await d.runAsync('UPDATE sync_ctl SET applying=1 WHERE id=1');
+  try {
+    for (const t of ERASE_TABLES) if (have.includes(t)) await d.runAsync(`DELETE FROM ${t}`);
+    for (const t of KEEP_TABLES) if (have.includes(t)) await d.runAsync(`UPDATE ${t} SET dirty=1`).catch(() => {});
+    await d.runAsync("DELETE FROM kv WHERE k LIKE 'sync_%' OR k = 'cloud_member'");
+  } finally {
+    await d.runAsync('UPDATE sync_ctl SET applying=0 WHERE id=1');
+  }
+  await signOut();
+}
+
 const outListeners = new Set();
 // App.js: back to the login screen after "Log out"
 export const onSignedOut = f => { outListeners.add(f); return () => outListeners.delete(f); };

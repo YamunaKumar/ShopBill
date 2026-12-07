@@ -37,6 +37,10 @@ jobs:
           msg=$(grep -A 25 "What went wrong" build.log | head -40 | tr '\n' ' ' | cut -c1-3000)
           [ -z "$msg" ] && msg=$(grep -iE "error|exception|failed" build.log | head -30 | tr '\n' ' ' | cut -c1-3000)
           echo "::error title=APK build failed::$msg"
+          # C++ (CMake) problems: the lines that name the library and the missing file
+          cm=$(grep -h -A 8 "CMake Error" build.log app/.cxx/*/*/*/CMakeFiles/CMakeError.log 2>/dev/null | head -40 | tr '\n' ' ' | cut -c1-3000)
+          [ -n "$cm" ] && echo "::error title=CMake error::$cm"
+          true
       - uses: actions/upload-artifact@v4
         with:
           name: ShopBill-apk
