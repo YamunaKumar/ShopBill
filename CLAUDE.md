@@ -47,6 +47,14 @@ Paste this file into the project root as `CLAUDE.md` so Claude in VS Code has fu
 - Invoice number: `PREFIX/FY/0001` per shop, FY April to March (e.g. `INV/26-27/0001`). Prefix uniqueness is enforced in the desktop app only.
 - GST: prices are GST-inclusive; bill discount spread proportionally; round to the rupee with a round-off line; amount in words (Indian system).
 
+## 4b. Cloud sync (Supabase, two-way) — phase 1 done in the RN app; PWA is phase 2, staff UI phase 3
+- Decisions: keep Android app + add PWA; two-way sync; owner + staff (staff limited to their shop, no deletes, no supplier invoices); invoice and transfer numbers from the cloud (`next_number` RPC), so billing needs internet once cloud is set up.
+- `src/syncCore.js` (no RN imports, tested by `node scripts/test-sync.mjs`): adds `uid`, `updated_at`, `dirty` to every synced table plus triggers (insert/update mark dirty, delete -> `sync_deleted`); `sync_ctl.applying=1` silences triggers while sync writes. Push sends dirty rows (links as uids, `shop_uid` for staff rules); pull applies rows newer than local (newest `updated_at` wins), maps uids back to local ids, matches natural keys (mobile, gstin, brand, hsn+ean, imei...). First sync pulls first and drops the untouched starter shop. Local-only columns: `shops.active`, `shops.last_seq`.
+- `src/sync.js`: Supabase client (session in the `kv` table), `kickSync()` after bills, supplier invoices, categories/sub-categories, transfers; also on start, foreground, every 5 min. `cloudNumber()`.
+- `supabase/schema.sql`: `sync_rows` (JSON rows), `members`, `invites`, `counters`, RPCs `ensure_member`, `invite_staff`, `next_number`, `push_rows`; row level security for owner/staff.
+- `CloudScreen` (menu "Cloud sync"): project URL + anon key, sign in / create account, status, Sync now, owner adds staff.
+- op-sqlite wrapper `execAsync` splits on ";" — create triggers with `runAsync` (one statement).
+
 ## 5. Key files (React Native)
 `App.js` (navigator), `src/db.js` (schema, `createInvoice`, `createPurchase`), `src/invoice.js` (calc, HTML invoice, print/share), `src/ui.js` (Field, DateTimeField, Btn, Chip, Segmented, Dropdown, ScanIconButton, Card), `src/Menu.js`, `src/catalog.js` (RAM/storage/sub-category lists), `src/dt.js` (date helpers), `src/Scanner.js`, `src/OcrScanner.js`, `src/ocrParse.js`, `src/ShopPicker.js`, `src/useShop.js`, `src/screens/*`, `scripts/gradle.js`, `android/gradle.properties` (VisionCamera code scanner on, frame processors off).
 Libraries: op-sqlite, react-native-vision-camera 4.7.3, @react-native-ml-kit/text-recognition, react-native-print / html-to-pdf / share, react-native-webview (invoice PDF view), react-navigation v6 (native + bottom-tabs), react-native-screens, safe-area-context. `.npmrc` has `legacy-peer-deps=true`.

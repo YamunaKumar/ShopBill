@@ -2,6 +2,8 @@ import { HSN_SEED, BRAND_SEED } from './seed';
 import { open } from '@op-engineering/op-sqlite';
 import { calc } from './invoice';
 import { isUnit } from './catalog';
+import { installSync } from './syncCore';
+import { cloudConfig, cloudNumber, kickSync, syncNow } from './sync';
 
 // Thin wrapper over op-sqlite so the rest of the app can use simple async helpers.
 const wrap = raw => ({
@@ -93,6 +95,8 @@ async function init() {
   // stock added before shops were recorded belongs to the default shop
   await d.runAsync(
     'UPDATE inventory SET shop_id=COALESCE((SELECT id FROM shops WHERE active=1 ORDER BY id LIMIT 1),(SELECT MIN(id) FROM shops)) WHERE shop_id IS NULL');
+  // cloud sync: global ids, change tracking triggers (src/syncCore.js)
+  await installSync(d);
   return d;
 }
 
@@ -119,9 +123,29 @@ export function fyOf(d = new Date()) {
 }
 
 // lines: [{inv, qty, price}]; customer: {name,mobile,address,gstin}
+// The highest number of a series already on this device ("INV/26-27/0007" -> 7)
+async function localMax(d, sql, params, head) {
+  let max = 0;
+  for (const r of await d.getAllAsync(sql, params)) {
+    const n = parseInt(String(r.number || '').slice(head.length), 10);
+    if (n > max) max = n;
+  }
+  return max;
+}
+
 export async function createInvoice({ shop: shopArg, customer, lines, discountType, discountVal, interState, payMode }) {
   const d = await db();
   let id;
+  // With cloud sync: first get the other devices' latest sales (a phone sold on the PC is not sold twice), then the
+  // number from the cloud series of this shop. Without cloud sync: the shop's own counter on this device.
+  let cloudSeq = null;
+  if ((await cloudConfig()).url) {
+    await syncNow();
+    const sh = await d.getFirstAsync('SELECT * FROM shops WHERE id=?', [shopArg.id]);
+    const head = `${sh.prefix || 'INV'}/${fyOf()}/`;
+    const min = Math.max(sh.last_seq || 0, await localMax(d, 'SELECT number FROM invoices WHERE shop_id=? AND number LIKE ?', [sh.id, `${head}%`], head));
+    cloudSeq = await cloudNumber(`INV|${sh.uid}|${sh.prefix || 'INV'}|${fyOf()}`, min);
+  }
   await d.withTransactionAsync(async () => {
     const shop = await d.getFirstAsync('SELECT * FROM shops WHERE id=?', [shopArg.id]);
     // stock re-check inside the transaction
@@ -140,8 +164,8 @@ export async function createInvoice({ shop: shopArg, customer, lines, discountTy
       cid = r.lastInsertRowId;
     }
     const t = calc(lines.map(l => ({ ...l.inv, qty: l.qty, price: l.price, gst_rate: l.inv.gst_rate })), discountType, discountVal, interState);
-    const seq = shop.last_seq + 1;
-    await d.runAsync('UPDATE shops SET last_seq=? WHERE id=?', [seq, shop.id]);
+    const seq = cloudSeq ?? shop.last_seq + 1;
+    await d.runAsync('UPDATE shops SET last_seq=? WHERE id=?', [Math.max(seq, shop.last_seq || 0), shop.id]);
     const number = `${shop.prefix || 'INV'}/${fyOf()}/${String(seq).padStart(4, '0')}`;
     const r = await d.runAsync(
       `INSERT INTO invoices(number,date,shop_id,customer_id,gross,discount,taxable,cgst,sgst,igst,round_off,total,pay_mode,inter_state,shop_json,customer_json)
@@ -157,6 +181,7 @@ export async function createInvoice({ shop: shopArg, customer, lines, discountTy
         "UPDATE inventory SET qty=qty-?, status=CASE WHEN qty-?<=0 THEN 'sold' ELSE 'in_stock' END WHERE id=?", [l.qty, l.qty, l.inv.id]);
     }
   });
+  kickSync();
   return id;
 }
 
@@ -222,6 +247,7 @@ export async function createPurchase({ shop: shopArg, supplier, invoiceNo, irn, 
         [id, inv.lastInsertRowId, l.name, l.category, phone ? null : l.subcategory, l.hsn, l.gst_rate, qty, l.rate, phone ? (l.imei || null) : null, phone ? (l.imei2 || null) : null, l.disc || 0]);
     }
   });
+  kickSync();
   return id;
 }
 
@@ -240,6 +266,7 @@ export async function deletePurchase(id) {
     await d.runAsync('DELETE FROM purchase_lines WHERE purchase_id=?', [id]);
     await d.runAsync('DELETE FROM purchases WHERE id=?', [id]);
   });
+  kickSync();
   return lines.length;
 }
 
@@ -284,6 +311,7 @@ export async function saveCategory(name, fields) {
   const list = [...new Set([...(old && old.fields ? JSON.parse(old.fields) : []), ...fields.map(f => f.trim()).filter(Boolean)])];
   if (old) await d.runAsync('UPDATE categories SET fields=? WHERE id=?', [JSON.stringify(list), old.id]);
   else await d.runAsync('INSERT INTO categories(name,fields,created_on) VALUES(?,?,?)', [n, JSON.stringify(list), new Date().toISOString()]);
+  kickSync();
   return old ? old.name : n; // the spelling already saved wins ("smart watch" = "Smart Watch")
 }
 
@@ -296,12 +324,21 @@ export async function createTransfer({ fromShop, toShop, date, remarks, items, r
   if (!fromShop || !toShop || fromShop === toShop) throw new Error('Choose two different shops.');
   if (!items.length) throw new Error('Choose at least one item.');
   const d = await db();
-  const cols = (await d.getAllAsync('PRAGMA table_info(inventory)')).map(c => c.name).filter(c => c !== 'id' && c !== 'shop_id' && c !== 'qty');
+  // a copied stock line gets its own sync id (uid, updated_at, dirty are filled by the sync triggers)
+  const cols = (await d.getAllAsync('PRAGMA table_info(inventory)')).map(c => c.name)
+    .filter(c => !['id', 'shop_id', 'qty', 'uid', 'updated_at', 'dirty'].includes(c));
+  const fy = fyOf(new Date(date));
+  const lastRow = await d.getFirstAsync("SELECT MAX(CAST(substr(number, length(?) + 1) AS INTEGER)) n FROM transfers WHERE number LIKE ? || '%'", [`ST/${fy}/`, `ST/${fy}/`]);
+  const localLast = (lastRow && lastRow.n) || 0;
+  // with cloud sync the number comes from the cloud series (and the latest stock of the other devices first)
+  let cloudSeq = null;
+  if ((await cloudConfig()).url) {
+    await syncNow();
+    cloudSeq = await cloudNumber(`ST|${fy}`, localLast);
+  }
   let id, number;
   await d.withTransactionAsync(async () => {
-    const fy = fyOf(new Date(date));
-    const last = await d.getFirstAsync("SELECT MAX(CAST(substr(number, length(?) + 1) AS INTEGER)) n FROM transfers WHERE number LIKE ? || '%'", [`ST/${fy}/`, `ST/${fy}/`]);
-    number = `ST/${fy}/${String(((last && last.n) || 0) + 1).padStart(4, '0')}`;
+    number = `ST/${fy}/${String(cloudSeq ?? localLast + 1).padStart(4, '0')}`;
     const lines = [];
     for (const it of items) {
       const n = parseInt(it.qty, 10) || 0;
@@ -346,6 +383,7 @@ export async function createTransfer({ fromShop, toShop, date, remarks, items, r
     }
     if (reverses) await d.runAsync("UPDATE transfers SET status='reversed' WHERE id=? AND status='completed'", [reverses]);
   });
+  kickSync();
   return { id, number };
 }
 
@@ -369,6 +407,7 @@ export async function addSubcat(name) {
   const n = name.trim();
   const old = await d.getFirstAsync('SELECT name FROM subcats WHERE name=?', [n]);
   if (!old) await d.runAsync('INSERT INTO subcats(name,created_on) VALUES(?,?)', [n, new Date().toISOString()]);
+  kickSync();
   return old ? old.name : n; // the spelling already saved wins
 }
 // a new name for an added type: also on the stock, products and supplier invoice lines that use it
@@ -379,6 +418,7 @@ export async function renameSubcat(from, to) {
     await d.runAsync('UPDATE subcats SET name=? WHERE name=?', [n, from]);
     for (const tb of ['inventory', 'products', 'purchase_lines']) await d.runAsync(`UPDATE ${tb} SET subcategory=? WHERE subcategory=?`, [n, from]);
   });
+  kickSync();
   return n;
 }
 

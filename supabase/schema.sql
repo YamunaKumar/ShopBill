@@ -1,0 +1,162 @@
+-- ShopBill cloud database (Supabase). Run once in Supabase: SQL Editor -> New query -> paste all -> Run.
+-- Safe to run again (it replaces the functions and rules).
+--
+-- sync_rows : every row of every device table, as JSON (see src/syncCore.js)
+-- members   : who belongs to the shop's account: one owner, staff tied to one shop
+-- invites   : staff e-mails the owner added; the staff member joins on first sign-in
+-- counters  : invoice / transfer number series (one series per shop), handed out one at a time
+
+create table if not exists public.members (
+  org_id uuid not null,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  email text,
+  role text not null check (role in ('owner', 'staff')),
+  shop_uid text,                       -- staff: the shop they work in
+  created_at timestamptz default now(),
+  primary key (org_id, user_id)
+);
+create unique index if not exists members_one_org on public.members(user_id);
+
+create table if not exists public.invites (
+  org_id uuid not null,
+  email text not null,
+  shop_uid text not null,
+  created_at timestamptz default now(),
+  primary key (org_id, email)
+);
+
+create table if not exists public.sync_rows (
+  org_id uuid not null,
+  tbl text not null,
+  uid text not null,
+  data jsonb not null default '{}',
+  shop_uid text,
+  updated_at timestamptz not null,     -- when the change was made on the device (newest wins)
+  deleted boolean not null default false,
+  server_at timestamptz not null default clock_timestamp(), -- when the cloud got it (devices pull by this)
+  updated_by uuid,
+  primary key (org_id, tbl, uid)
+);
+create index if not exists sync_rows_pull on public.sync_rows(org_id, server_at);
+
+create table if not exists public.counters (
+  org_id uuid not null,
+  key text not null,
+  value integer not null default 0,
+  primary key (org_id, key)
+);
+
+-- ---- helpers (security definer: they read members without the row rules) ----
+create or replace function public.my_org() returns uuid language sql stable security definer set search_path = public as
+$$ select org_id from members where user_id = auth.uid() $$;
+create or replace function public.my_role() returns text language sql stable security definer set search_path = public as
+$$ select role from members where user_id = auth.uid() $$;
+create or replace function public.my_shop() returns text language sql stable security definer set search_path = public as
+$$ select shop_uid from members where user_id = auth.uid() $$;
+
+-- tables staff never see or change (supplier invoices and purchase prices)
+create or replace function public.owner_only(t text) returns boolean language sql immutable as
+$$ select t in ('purchases', 'purchase_lines', 'suppliers', 'fees') $$;
+
+-- first sign-in: join as staff if invited, else become the owner of a new account. Returns the membership.
+create or replace function public.ensure_member() returns table(org_id uuid, role text, shop_uid text)
+language plpgsql security definer set search_path = public as $$
+declare e text := lower(coalesce(auth.jwt() ->> 'email', ''));
+        inv invites%rowtype;
+begin
+  if auth.uid() is null then raise exception 'Not signed in'; end if;
+  if not exists (select 1 from members m where m.user_id = auth.uid()) then
+    select * into inv from invites i where lower(i.email) = e limit 1;
+    if found then
+      insert into members(org_id, user_id, email, role, shop_uid) values (inv.org_id, auth.uid(), e, 'staff', inv.shop_uid);
+      delete from invites i where i.org_id = inv.org_id and lower(i.email) = e;
+    else
+      insert into members(org_id, user_id, email, role) values (auth.uid(), auth.uid(), e, 'owner');
+    end if;
+  end if;
+  return query select m.org_id, m.role, m.shop_uid from members m where m.user_id = auth.uid();
+end $$;
+
+-- owner: invite a staff member (by the e-mail they will sign up with) for one shop
+create or replace function public.invite_staff(p_email text, p_shop_uid text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if my_role() is distinct from 'owner' then raise exception 'Only the owner can add staff'; end if;
+  insert into invites(org_id, email, shop_uid) values (my_org(), lower(trim(p_email)), p_shop_uid)
+  on conflict (org_id, email) do update set shop_uid = excluded.shop_uid;
+end $$;
+
+-- the next number of a series ('INV|<shop uid>|INV|26-27', 'ST|26-27'). p_min: the highest number this device already
+-- has (bills made before cloud sync), so the cloud never hands out a number that is already used.
+create or replace function public.next_number(p_key text, p_min integer default 0) returns integer
+language plpgsql security definer set search_path = public as $$
+declare o uuid := my_org(); v integer;
+begin
+  if o is null then raise exception 'Not a member of a shop account'; end if;
+  insert into counters(org_id, key, value) values (o, p_key, greatest(coalesce(p_min, 0), 0) + 1)
+  on conflict (org_id, key) do update set value = greatest(counters.value, coalesce(p_min, 0)) + 1
+  returning value into v;
+  return v;
+end $$;
+
+-- push: insert or update rows; an older change never replaces a newer one. Runs with the caller's rights (row rules apply).
+create or replace function public.push_rows(rows jsonb) returns integer
+language plpgsql security invoker set search_path = public as $$
+declare o uuid := my_org(); n integer;
+begin
+  if o is null then raise exception 'Not a member of a shop account'; end if;
+  insert into sync_rows(org_id, tbl, uid, data, shop_uid, updated_at, deleted, server_at, updated_by)
+  select o, r->>'tbl', r->>'uid', coalesce(r->'data', '{}'::jsonb), r->>'shop_uid', (r->>'updated_at')::timestamptz,
+         coalesce((r->>'deleted')::boolean, false), clock_timestamp(), auth.uid()
+  from jsonb_array_elements(rows) as r
+  on conflict (org_id, tbl, uid) do update
+    set data = excluded.data, shop_uid = coalesce(excluded.shop_uid, sync_rows.shop_uid), updated_at = excluded.updated_at,
+        deleted = excluded.deleted, server_at = clock_timestamp(), updated_by = auth.uid()
+    where sync_rows.updated_at <= excluded.updated_at;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+-- ---- row rules ----
+alter table public.members enable row level security;
+alter table public.invites enable row level security;
+alter table public.sync_rows enable row level security;
+alter table public.counters enable row level security;
+
+drop policy if exists members_read on public.members;
+create policy members_read on public.members for select using (org_id = my_org());
+
+drop policy if exists invites_owner on public.invites;
+create policy invites_owner on public.invites for all using (org_id = my_org() and my_role() = 'owner')
+  with check (org_id = my_org() and my_role() = 'owner');
+
+-- read: the owner everything; staff everything except supplier invoices, and bills only of their own shop
+drop policy if exists rows_read on public.sync_rows;
+create policy rows_read on public.sync_rows for select using (
+  org_id = my_org() and (
+    my_role() = 'owner'
+    or (not owner_only(tbl)
+        and (tbl not in ('invoices', 'invoice_lines') or shop_uid = my_shop()))));
+
+-- add: the owner anything; staff only rows of their shop (or rows of no shop: customers, products ...), never a delete
+drop policy if exists rows_add on public.sync_rows;
+create policy rows_add on public.sync_rows for insert with check (
+  org_id = my_org() and (
+    my_role() = 'owner'
+    or (not owner_only(tbl) and not deleted and (shop_uid is null or shop_uid = my_shop()))));
+
+-- change: the owner anything; staff only rows that were in their shop (a stock item they send to another shop is
+-- allowed), never a delete
+drop policy if exists rows_change on public.sync_rows;
+create policy rows_change on public.sync_rows for update using (
+  org_id = my_org() and (
+    my_role() = 'owner'
+    or (not owner_only(tbl) and (shop_uid is null or shop_uid = my_shop()))))
+  with check (org_id = my_org() and (my_role() = 'owner' or not deleted));
+
+-- counters only through next_number()
+drop policy if exists counters_none on public.counters;
+create policy counters_none on public.counters for select using (false);
+
+grant execute on function public.ensure_member(), public.invite_staff(text, text), public.next_number(text, integer),
+  public.push_rows(jsonb) to authenticated;
