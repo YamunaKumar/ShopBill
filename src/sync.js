@@ -2,6 +2,7 @@ import { AppState } from 'react-native';
 import { createClient } from '@supabase/supabase-js';
 import { db } from './db';
 import { kvGet, kvSet, pendingCount, syncOnce } from './syncCore';
+import { DEFAULT_CLOUD_KEY, DEFAULT_CLOUD_URL } from './cloudDefaults';
 
 // Cloud sync for the app: Supabase sign-in, automatic two-way sync, and invoice / transfer numbers from the cloud.
 // Settings (project URL, anon key) and the sign-in session are kept in the local kv table, never in the code.
@@ -26,10 +27,13 @@ const storage = {
   removeItem: async k => kvSet(await db(), `auth:${k}`, null),
 };
 
+// the project saved on this device, else the shop's project built into the app (src/cloudDefaults.js)
 export async function cloudConfig() {
   const d = await db();
-  return { url: (await kvGet(d, 'cloud_url')) || '', key: (await kvGet(d, 'cloud_key')) || '' };
+  return { url: (await kvGet(d, 'cloud_url')) || DEFAULT_CLOUD_URL, key: (await kvGet(d, 'cloud_key')) || DEFAULT_CLOUD_KEY };
 }
+// the e-mail last used to sign in on this device (filled in on the sign-in form)
+export async function lastEmail() { return (await kvGet(await db(), 'cloud_email')) || ''; }
 // Keep only https://<project>.supabase.co : a pasted ".../rest/v1/" or the dashboard link
 // (supabase.com/dashboard/project/<ref>) gives "invalid path specified in request url".
 export function cleanProjectUrl(url) {
@@ -77,6 +81,7 @@ export async function signIn(email, password) {
   if (!c) throw new Error('Enter the Supabase project URL and anon key first.');
   const r = await c.auth.signInWithPassword({ email: email.trim(), password });
   if (r.error) throw new Error(r.error.message);
+  await kvSet(await db(), 'cloud_email', email.trim());
   member = null;
   await ready();
   kickSync(0);

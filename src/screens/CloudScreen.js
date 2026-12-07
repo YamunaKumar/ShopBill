@@ -6,12 +6,12 @@ import { fmtShow } from '../dt';
 import { GSection, G } from '../InvoiceUI';
 import { Btn, Dropdown, Field, s, C } from '../ui';
 import {
-  cleanProjectUrl, cloudConfig, currentMember, inviteStaff, onSyncStatus, saveCloudConfig, signIn, signOut, signUp, signedInEmail, staffList, syncNow,
+  cleanProjectUrl, cloudConfig, currentMember, lastEmail, inviteStaff, onSyncStatus, saveCloudConfig, signIn, signOut, signUp, signedInEmail, staffList, syncNow,
 } from '../sync';
 
 // Cloud sync settings: the Supabase project (URL + anon key), sign-in, the sync status with "Sync now", and (owner)
 // adding staff for a shop. One-time setup in Supabase: run supabase/schema.sql in its SQL Editor.
-const STATE = { off: 'Not set up / signed out', syncing: 'Syncing...', ok: 'Up to date', error: 'Last sync failed' };
+const STATE = { off: 'Signed out: sign in below to sync', syncing: 'Syncing...', ok: 'Up to date', error: 'Last sync failed' };
 
 export default function CloudScreen() {
   const [url, setUrl] = useState('');
@@ -26,9 +26,13 @@ export default function CloudScreen() {
   const [staffShop, setStaffShop] = useState(null);
   const [staff, setStaff] = useState([]);
 
+  const [showMore, setShowMore] = useState(false); // signed in: only the sync status, the rest behind "Account and settings"
+
   const refresh = useCallback(async () => {
     const c = await cloudConfig();
     setUrl(c.url); setKey(c.key);
+    const last = await lastEmail();
+    setEmail(e => e || last);
     setMe(await signedInEmail().catch(() => null));
     setShops(await allShops());
     if (currentMember() && currentMember().role === 'owner') setStaff(await staffList().catch(() => []));
@@ -66,9 +70,14 @@ export default function CloudScreen() {
           <Text style={[s.mute, { marginTop: 6, fontSize: 12 }]}>Syncs by itself after every bill, supplier invoice, category and stock transfer, when the app opens, and every 5 minutes.</Text>
           <Btn title="Sync now" onPress={() => run(syncNow, r => (r ? `Sent ${r.pushed}, received ${r.pulled} change(s).` : 'Not synced: set up the project and sign in first.'))}
             disabled={busy} style={{ marginTop: 10 }} />
+          {!!me && (
+            <Btn title={showMore ? 'Hide account and settings' : 'Account and settings'} kind="ghost"
+              onPress={() => setShowMore(v => !v)} style={{ marginTop: 8 }} />
+          )}
         </View>
       </GSection>
 
+      {(!me || showMore) && (<>
       <GSection title="Account" startOpen={!me}>
         <View style={{ padding: 12 }}>
           {me ? (
@@ -111,7 +120,7 @@ export default function CloudScreen() {
         </GSection>
       )}
 
-      <GSection title="Supabase project" startOpen={!url}>
+      <GSection title="Supabase project" startOpen={false}>
         <View style={{ padding: 12 }}>
           <Field label="Project URL" value={url} onChangeText={setUrl} autoCapitalize="none" placeholder="https://xxxx.supabase.co" />
           <Text style={s.label}>Anon public key</Text>
@@ -120,6 +129,7 @@ export default function CloudScreen() {
           <Text style={[s.mute, { fontSize: 12, marginTop: 6 }]}>Supabase {'>'} Project Settings {'>'} API. Once set up, every new bill takes its number from the cloud, so billing needs internet.</Text>
         </View>
       </GSection>
+      </>)}
     </ScrollView>
   );
 }
