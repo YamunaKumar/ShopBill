@@ -1,19 +1,42 @@
+# Builds the Android APK (release, signed with the debug key like the local build) and attaches it to the run:
+# GitHub > Actions > "Build APK" > the run > Artifacts > ShopBill-apk.
+# Runs after every push to main, after each auto-merge of cloud-sync (started by auto-merge.yml), or by hand.
 name: Build APK
 on:
   workflow_dispatch:
   push:
     branches: [main]
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
 jobs:
   apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 20, cache: npm }
+        with: { node-version: 22, cache: npm }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - run: npm ci
-      - run: chmod +x android/gradlew && cd android && ./gradlew assembleRelease --no-daemon
+      - name: Build the APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          set -o pipefail
+          # phones only (arm): faster and smaller than also building the emulator (x86) versions
+          ./gradlew assembleRelease --no-daemon --stacktrace -PreactNativeArchitectures=armeabi-v7a,arm64-v8a 2>&1 | tee build.log
+      - name: Show why it failed
+        if: failure()
+        working-directory: android
+        run: |
+          # the "What went wrong" part as an annotation (readable on the run's summary page)
+          msg=$(grep -A 25 "What went wrong" build.log | head -40 | tr '\n' ' ' | cut -c1-3000)
+          [ -z "$msg" ] && msg=$(grep -iE "error|exception|failed" build.log | head -30 | tr '\n' ' ' | cut -c1-3000)
+          echo "::error title=APK build failed::$msg"
       - uses: actions/upload-artifact@v4
         with:
           name: ShopBill-apk

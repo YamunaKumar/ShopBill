@@ -1,5 +1,5 @@
 # Every push to the cloud-sync branch is merged into main automatically, then the web app is published
-# (the "Publish web app" workflow, pages.yml, is started on main).
+# (the "Publish web app" workflow, pages.yml, is started on main) and the APK is built (build-apk.yml).
 # If the merge has a conflict, this run fails (red X in the Actions tab) and main is left unchanged.
 name: Merge cloud-sync into main and publish
 
@@ -37,3 +37,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run pages.yml --ref main
+
+      - name: Build the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run build-apk.yml --ref main
