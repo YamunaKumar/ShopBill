@@ -6,7 +6,8 @@ import { fmtShow } from '../dt';
 import { GSection, G } from '../InvoiceUI';
 import { Btn, Dropdown, Field, s, C } from '../ui';
 import {
-  cleanProjectUrl, cloudConfig, currentMember, lastEmail, inviteStaff, onSyncStatus, saveCloudConfig, signIn, signOut, signUp, signedInEmail, staffList, syncNow,
+  cleanProjectUrl, cloudConfig, currentMember, lastEmail, inviteStaff, inviteStaffPhone, linkPhone, onSyncStatus, saveCloudConfig, signIn, signOut, signUp,
+  signedInUser, staffList, syncNow, verifyLinkPhone,
 } from '../sync';
 
 // Cloud sync settings: the Supabase project (URL + anon key), sign-in, the sync status with "Sync now", and (owner)
@@ -18,7 +19,10 @@ export default function CloudScreen() {
   const [key, setKey] = useState('');
   const [email, setEmail] = useState('');
   const [pw, setPw] = useState('');
-  const [me, setMe] = useState(null);       // signed-in e-mail
+  const [me, setMe] = useState(null);       // signed in: { email, phone }
+  const [linkMobile, setLinkMobile] = useState('');
+  const [linkOtp, setLinkOtp] = useState('');
+  const [linkSent, setLinkSent] = useState(false);
   const [st, setSt] = useState({});
   const [busy, setBusy] = useState(false);
   const [shops, setShops] = useState([]);
@@ -33,7 +37,7 @@ export default function CloudScreen() {
     setUrl(c.url); setKey(c.key);
     const last = await lastEmail();
     setEmail(e => e || last);
-    setMe(await signedInEmail().catch(() => null));
+    setMe(await signedInUser().catch(() => null));
     setShops(await allShops());
     if (currentMember() && currentMember().role === 'owner') setStaff(await staffList().catch(() => []));
   }, []);
@@ -82,10 +86,29 @@ export default function CloudScreen() {
         <View style={{ padding: 12 }}>
           {me ? (
             <View>
-              <Text style={st2.big}>{me}</Text>
+              {!!me.phone && <Text style={st2.big}>+91 {me.phone}</Text>}
+              {!!me.email && <Text style={me.phone ? s.mute : st2.big}>{me.email}</Text>}
               <Text style={s.mute}>{member ? (member.role === 'owner' ? 'Owner: all shops' : `Staff: ${shopName(member.shop_uid)}`) : ''}</Text>
               <Btn title="Sign out" kind="ghost" onPress={() => Alert.alert('Sign out', 'Stop syncing on this device? The data stays on the phone.', [
                 { text: 'No', style: 'cancel' }, { text: 'Yes', style: 'destructive', onPress: () => run(signOut) }])} style={{ marginTop: 10 }} />
+              {!me.phone && (
+                <View style={{ marginTop: 14 }}>
+                  <Text style={st2.big}>Add your mobile number</Text>
+                  <Text style={[s.mute, { marginBottom: 6 }]}>Then you can log in with an OTP on any phone or PC. Your data stays the same.</Text>
+                  <Field label="Mobile number (10 digits)" value={linkMobile} keyboardType="phone-pad" maxLength={10}
+                    onChangeText={t => { setLinkMobile(t.replace(/\D/g, '').slice(0, 10)); setLinkSent(false); }} />
+                  {linkSent && (
+                    <Field label="OTP from the SMS" value={linkOtp} keyboardType="number-pad" maxLength={6}
+                      onChangeText={t => setLinkOtp(t.replace(/\D/g, '').slice(0, 6))} />
+                  )}
+                  {!linkSent ? (
+                    <Btn title="Send OTP" disabled={busy} onPress={() => run(async () => { await linkPhone(linkMobile); setLinkOtp(''); setLinkSent(true); })} />
+                  ) : (
+                    <Btn title="Verify and add number" disabled={busy}
+                      onPress={() => run(async () => { await verifyLinkPhone(linkMobile, linkOtp); setLinkSent(false); }, 'Mobile number added. You can now log in with OTP.')} />
+                  )}
+                </View>
+              )}
             </View>
           ) : (
             <View>
@@ -106,14 +129,16 @@ export default function CloudScreen() {
         <GSection title="Staff" startOpen={false}>
           <View style={{ padding: 12 }}>
             {staff.map(x => (
-              <Text key={x.email} style={{ color: C.ink, marginBottom: 4 }}>{x.email} {'•'} {x.role === 'owner' ? 'Owner' : `${x.role === 'invited' ? 'Invited' : 'Staff'}: ${shopName(x.shop_uid)}`}</Text>
+              <Text key={x.who + x.role} style={{ color: C.ink, marginBottom: 4 }}>{x.who} {'•'} {x.role === 'owner' ? 'Owner' : `${x.role === 'invited' ? 'Invited' : 'Staff'}: ${shopName(x.shop_uid)}`}</Text>
             ))}
-            <Field label="Staff e-mail" value={staffEmail} onChangeText={setStaffEmail} autoCapitalize="none" keyboardType="email-address" />
+            <Field label="Staff mobile number (or e-mail)" value={staffEmail} onChangeText={setStaffEmail} autoCapitalize="none" />
             <Dropdown label="Their shop" value={staffShop} options={shops.map(x => ({ id: x.uid, label: x.name }))} onSelect={setStaffShop} />
             <Btn title="Add staff" disabled={busy} onPress={() => {
-              if (!/^\S+@\S+\.\S+$/.test(staffEmail.trim())) return Alert.alert('Enter the staff e-mail');
+              const v = staffEmail.trim(), isMail = v.includes('@');
+              if (isMail ? !/^\S+@\S+\.\S+$/.test(v) : v.replace(/\D/g, '').length !== 10) return Alert.alert('Enter the staff mobile number (10 digits) or e-mail');
               if (!staffShop) return Alert.alert('Choose their shop');
-              run(() => inviteStaff(staffEmail, staffShop), 'Added. They can now create their account in their app with this e-mail.');
+              if (isMail) run(() => inviteStaff(v, staffShop), 'Added. They can now create their account in their app with this e-mail.');
+              else run(() => inviteStaffPhone(v, staffShop), 'Added. They can now log in with OTP on this mobile number.');
             }} />
             <Text style={[s.mute, { fontSize: 12, marginTop: 6 }]}>Staff bill and add stock only for their shop, cannot delete, and do not see supplier invoices.</Text>
           </View>

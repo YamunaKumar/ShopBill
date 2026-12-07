@@ -55,6 +55,8 @@ Paste this file into the project root as `CLAUDE.md` so Claude in VS Code has fu
 - `CloudScreen` (menu "Cloud sync"): project URL + anon key, sign in / create account, status, Sync now, owner adds staff.
 - op-sqlite wrapper `execAsync` splits on ";" — create triggers with `runAsync` (one statement).
 - The shop's project URL + anon key are built in (`src/cloudDefaults.js`; a value saved on the device wins). No passwords in code: the Supabase session stays signed in; the last e-mail is remembered (`kv.cloud_email`). Signed in, the Cloud sync page shows only Sync status; "Account and settings" shows the rest.
+- **Login gate (App.js):** not signed in -> `LoginScreen` (mobile +91 -> SMS OTP via Supabase phone auth, `sendOtp`/`verifyOtp`; "Sign in with e-mail" as backup) -> sync -> no shop with a GSTIN -> `GstSetupScreen` (GSTIN -> `gstLookup` = Edge Function `supabase/functions/gst-lookup` holding `GST_API_KEY`, default service gstincheck.co.in, GST-portal field names; or typed by hand) -> app. Log out returns to login (`onSignedOut`). SMS: Supabase test numbers for now, Twilio later (decided 2026-12-07). The GST registry cannot be searched by mobile number; lookup is by GSTIN.
+- Mobile on accounts: `members.phone`; e-mail accounts link a mobile in Cloud sync (`linkPhone`, OTP type `phone_change`); staff can be invited by mobile (`phone_invites`, `invite_staff_phone`). `ensure_member()` now also returns `phone` (schema.sql drops and recreates it).
 - Project URL must be only `https://<ref>.supabase.co` (".../rest/v1/" gives "invalid path specified in request url"); `cleanProjectUrl()` trims it.
 
 ## 4c. PWA (browser version, phase 2)

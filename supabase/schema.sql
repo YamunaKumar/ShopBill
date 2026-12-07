@@ -25,6 +25,16 @@ create table if not exists public.invites (
   primary key (org_id, email)
 );
 
+-- mobile-number login (OTP): the member's mobile (digits with country code, e.g. 919876543210) and staff invited by mobile
+alter table public.members add column if not exists phone text;
+create table if not exists public.phone_invites (
+  org_id uuid not null,
+  phone text not null,                 -- digits only, with country code: 919876543210
+  shop_uid text not null,
+  created_at timestamptz default now(),
+  primary key (org_id, phone)
+);
+
 create table if not exists public.sync_rows (
   org_id uuid not null,
   tbl text not null,
@@ -58,23 +68,48 @@ $$ select shop_uid from members where user_id = auth.uid() $$;
 create or replace function public.owner_only(t text) returns boolean language sql immutable as
 $$ select t in ('purchases', 'purchase_lines', 'suppliers', 'fees') $$;
 
--- first sign-in: join as staff if invited, else become the owner of a new account. Returns the membership.
-create or replace function public.ensure_member() returns table(org_id uuid, role text, shop_uid text)
+-- first sign-in (e-mail or mobile OTP): join as staff if invited, else become the owner of a new account.
+-- Also keeps the member's e-mail / mobile up to date (a mobile linked later to an e-mail account). Returns the membership.
+drop function if exists public.ensure_member();
+create or replace function public.ensure_member() returns table(org_id uuid, role text, shop_uid text, phone text)
 language plpgsql security definer set search_path = public as $$
 declare e text := lower(coalesce(auth.jwt() ->> 'email', ''));
+        p text := regexp_replace(coalesce(auth.jwt() ->> 'phone', ''), '\D', '', 'g');
         inv invites%rowtype;
+        pinv phone_invites%rowtype;
 begin
   if auth.uid() is null then raise exception 'Not signed in'; end if;
   if not exists (select 1 from members m where m.user_id = auth.uid()) then
-    select * into inv from invites i where lower(i.email) = e limit 1;
-    if found then
-      insert into members(org_id, user_id, email, role, shop_uid) values (inv.org_id, auth.uid(), e, 'staff', inv.shop_uid);
+    if e <> '' then select * into inv from invites i where lower(i.email) = e limit 1; end if;
+    if inv.org_id is not null then
+      insert into members(org_id, user_id, email, phone, role, shop_uid) values (inv.org_id, auth.uid(), e, nullif(p, ''), 'staff', inv.shop_uid);
       delete from invites i where i.org_id = inv.org_id and lower(i.email) = e;
     else
-      insert into members(org_id, user_id, email, role) values (auth.uid(), auth.uid(), e, 'owner');
+      if p <> '' then select * into pinv from phone_invites i where i.phone = p limit 1; end if;
+      if pinv.org_id is not null then
+        insert into members(org_id, user_id, email, phone, role, shop_uid) values (pinv.org_id, auth.uid(), nullif(e, ''), p, 'staff', pinv.shop_uid);
+        delete from phone_invites i where i.org_id = pinv.org_id and i.phone = p;
+      else
+        insert into members(org_id, user_id, email, phone, role) values (auth.uid(), auth.uid(), nullif(e, ''), nullif(p, ''), 'owner');
+      end if;
     end if;
+  else
+    update members m set email = coalesce(nullif(e, ''), m.email), phone = coalesce(nullif(p, ''), m.phone)
+     where m.user_id = auth.uid() and (m.phone is distinct from coalesce(nullif(p, ''), m.phone) or m.email is distinct from coalesce(nullif(e, ''), m.email));
   end if;
-  return query select m.org_id, m.role, m.shop_uid from members m where m.user_id = auth.uid();
+  return query select m.org_id, m.role, m.shop_uid, m.phone from members m where m.user_id = auth.uid();
+end $$;
+
+-- owner: invite a staff member by mobile number (they log in with OTP on that number)
+create or replace function public.invite_staff_phone(p_phone text, p_shop_uid text) returns void
+language plpgsql security definer set search_path = public as $$
+declare p text := regexp_replace(coalesce(p_phone, ''), '\D', '', 'g');
+begin
+  if my_role() is distinct from 'owner' then raise exception 'Only the owner can add staff'; end if;
+  if length(p) = 10 then p := '91' || p; end if;
+  if length(p) < 11 then raise exception 'Enter the 10-digit mobile number'; end if;
+  insert into phone_invites(org_id, phone, shop_uid) values (my_org(), p, p_shop_uid)
+  on conflict (org_id, phone) do update set shop_uid = excluded.shop_uid;
 end $$;
 
 -- owner: invite a staff member (by the e-mail they will sign up with) for one shop
@@ -122,6 +157,11 @@ alter table public.members enable row level security;
 alter table public.invites enable row level security;
 alter table public.sync_rows enable row level security;
 alter table public.counters enable row level security;
+alter table public.phone_invites enable row level security;
+
+drop policy if exists phone_invites_owner on public.phone_invites;
+create policy phone_invites_owner on public.phone_invites for all using (org_id = my_org() and my_role() = 'owner')
+  with check (org_id = my_org() and my_role() = 'owner');
 
 drop policy if exists members_read on public.members;
 create policy members_read on public.members for select using (org_id = my_org());
@@ -158,5 +198,5 @@ create policy rows_change on public.sync_rows for update using (
 drop policy if exists counters_none on public.counters;
 create policy counters_none on public.counters for select using (false);
 
-grant execute on function public.ensure_member(), public.invite_staff(text, text), public.next_number(text, integer),
-  public.push_rows(jsonb) to authenticated;
+grant execute on function public.ensure_member(), public.invite_staff(text, text), public.invite_staff_phone(text, text),
+  public.next_number(text, integer), public.push_rows(jsonb) to authenticated;

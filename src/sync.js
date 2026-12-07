@@ -87,6 +87,97 @@ export async function signIn(email, password) {
   kickSync(0);
   return member;
 }
+// ---- mobile number + OTP login ----
+// 10-digit Indian mobile -> +91XXXXXXXXXX (Supabase's phone format)
+export function toE164(mobile) {
+  const d = String(mobile || '').replace(/\D/g, '');
+  if (d.length === 10) return `+91${d}`;
+  if (d.length === 12 && d.startsWith('91')) return `+${d}`;
+  return null;
+}
+const needPhone = mobile => {
+  const p = toE164(mobile);
+  if (!p) throw new Error('Enter the 10-digit mobile number.');
+  return p;
+};
+const otpError = e => {
+  const m = String((e && e.message) || e);
+  if (/phone.*(provider|disabled|not enabled)|unsupported phone provider/i.test(m)) {
+    return new Error('Mobile login is not switched on in Supabase yet (Authentication > Sign In / Providers > Phone).');
+  }
+  if (/expired|invalid/i.test(m) && /otp|token/i.test(m)) return new Error('The OTP is wrong or has expired. Check it, or tap Resend OTP.');
+  return new Error(m);
+};
+// send the OTP by SMS (Supabase test numbers: no SMS, the fixed OTP set in Supabase works)
+export async function sendOtp(mobile) {
+  const c = await getClient();
+  const r = await c.auth.signInWithOtp({ phone: needPhone(mobile) });
+  if (r.error) throw otpError(r.error);
+}
+export async function verifyOtp(mobile, code) {
+  const c = await getClient();
+  const phone = needPhone(mobile);
+  const r = await c.auth.verifyOtp({ phone, token: String(code).trim(), type: 'sms' });
+  if (r.error) throw otpError(r.error);
+  await kvSet(await db(), 'cloud_phone', phone.slice(3));
+  member = null;
+  await ready();
+  return member;
+}
+// an e-mail account adds a mobile number (then it can log in with OTP too): OTP to the new number, then confirm
+export async function linkPhone(mobile) {
+  const c = await ready();
+  if (!c) throw new Error('Sign in first.');
+  const r = await c.auth.updateUser({ phone: needPhone(mobile) });
+  if (r.error) throw otpError(r.error);
+}
+export async function verifyLinkPhone(mobile, code) {
+  const c = await getClient();
+  const r = await c.auth.verifyOtp({ phone: needPhone(mobile), token: String(code).trim(), type: 'phone_change' });
+  if (r.error) throw otpError(r.error);
+  member = null;
+  await ready();
+  return member;
+}
+export async function lastPhone() { return (await kvGet(await db(), 'cloud_phone')) || ''; }
+// signed in on this device? (works offline: the saved session is enough)
+export async function hasSession() {
+  const c = await getClient();
+  if (!c) return false;
+  const { data } = await c.auth.getSession();
+  return !!(data && data.session);
+}
+// who is signed in: { email, phone } (phone as 10 digits)
+export async function signedInUser() {
+  const c = await getClient();
+  if (!c) return null;
+  const { data } = await c.auth.getSession();
+  const u = data && data.session && data.session.user;
+  return u ? { email: u.email || '', phone: String(u.phone || '').replace(/^91/, '') } : null;
+}
+
+// GSTIN details from the GST lookup service (Supabase Edge Function "gst-lookup", which holds the API key)
+export async function gstLookup(gstin) {
+  const c = await ready();
+  if (!c) throw new Error('Sign in first.');
+  const r = await c.functions.invoke('gst-lookup', { body: { gstin } });
+  if (r.error) {
+    let msg = r.error.message;
+    try { const j = await r.error.context.json(); if (j && j.error) msg = j.error; } catch (e) {}
+    if (/not found|404/i.test(msg) && /function/i.test(msg)) msg = 'GST lookup is not set up in Supabase yet (Edge Function "gst-lookup").';
+    throw new Error(msg);
+  }
+  return r.data;
+}
+
+// owner: add staff by mobile number (they log in with OTP)
+export async function inviteStaffPhone(mobile, shopUid) {
+  const c = await ready();
+  if (!c) throw new Error('Sign in first.');
+  const r = await c.rpc('invite_staff_phone', { p_phone: needPhone(mobile), p_shop_uid: shopUid });
+  if (r.error) throw new Error(r.error.message);
+}
+
 export async function signUp(email, password) {
   const c = await getClient();
   if (!c) throw new Error('Enter the Supabase project URL and anon key first.');
@@ -94,12 +185,16 @@ export async function signUp(email, password) {
   if (r.error) throw new Error(r.error.message);
   return !!r.data.session; // false: Supabase sent a confirmation e-mail first
 }
+const outListeners = new Set();
+// App.js: back to the login screen after "Log out"
+export const onSignedOut = f => { outListeners.add(f); return () => outListeners.delete(f); };
 export async function signOut() {
   const c = await getClient();
-  if (c) await c.auth.signOut();
+  if (c) await c.auth.signOut({ scope: 'local' }).catch(() => {}); // works offline too
   member = null;
   await kvSet(await db(), 'cloud_member', null);
   setStatus({ state: 'off' });
+  outListeners.forEach(f => f());
 }
 export async function signedInEmail() {
   const c = await getClient();
@@ -118,9 +213,13 @@ export async function inviteStaff(email, shopUid) {
 export async function staffList() {
   const c = await ready();
   if (!c) return [];
-  const m = await c.from('members').select('email,role,shop_uid');
+  const m = await c.from('members').select('email,phone,role,shop_uid');
   const i = await c.from('invites').select('email,shop_uid');
-  return [...(m.data || []), ...(i.data || []).map(x => ({ ...x, role: 'invited' }))];
+  const p = await c.from('phone_invites').select('phone,shop_uid');
+  // who: the e-mail, else the mobile as 10 digits
+  const who = x => x.email || (x.phone ? String(x.phone).replace(/^91/, '') : '');
+  return [...(m.data || []), ...(i.data || []).map(x => ({ ...x, role: 'invited' })), ...(p.data || []).map(x => ({ ...x, role: 'invited' }))]
+    .map(x => ({ ...x, who: who(x) }));
 }
 
 const remoteOf = c => ({

@@ -2,7 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {Alert, Modal, StatusBar, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
 import {NavigationContainer} from '@react-navigation/native';
 import {createBottomTabNavigator} from '@react-navigation/bottom-tabs';
-import {activeShop} from './src/db';
+import {activeShop, allShops} from './src/db';
 import {C} from './src/ui';
 import BillingScreen from './src/screens/BillingScreen';
 import InventoryScreen from './src/screens/InventoryScreen';
@@ -21,8 +21,10 @@ import TransferDetailScreen from './src/screens/TransferDetailScreen';
 import {DownloadIcon, PdfIcon, ShareIcon} from './src/Icons';
 import {downloadInvoicePdf, printInvoice, shareInvoicePdf} from './src/invoice';
 import {MenuButton} from './src/Menu';
-import {startAutoSync} from './src/sync';
+import {hasSession, onSignedOut, startAutoSync} from './src/sync';
 import CloudScreen from './src/screens/CloudScreen';
+import LoginScreen from './src/screens/LoginScreen';
+import GstSetupScreen from './src/screens/GstSetupScreen';
 
 const Tab = createBottomTabNavigator();
 
@@ -152,23 +154,35 @@ const productDetailOptions = ({navigation}) => ({
   headerLeft: () => <BackToProducts navigation={navigation} />,
 });
 
+// After login: a shop with a GSTIN on this device (own or from the cloud) -> the app, else the GSTIN set-up
+const stageAfterLogin = async () => ((await allShops()).some(x => x.gstin) ? 'app' : 'gst');
+
 export default function App() {
-  const [start, setStart] = useState(null);
-  // The app always opens on Home.
+  // login (mobile OTP) -> gst (first time: shop GSTIN) -> app (opens on Home)
+  const [stage, setStage] = useState(null);
   useEffect(() => {
-    activeShop().finally(() => {
-      setStart('Home');
-      startAutoSync(); // cloud sync (does nothing until it is set up under menu > Cloud sync)
-    });
+    (async () => {
+      await activeShop().catch(() => {});
+      const signed = await hasSession().catch(() => false); // a saved login works offline too
+      setStage(signed ? await stageAfterLogin() : 'login');
+      startAutoSync(); // syncs only while signed in
+    })();
+    return onSignedOut(() => setStage('login'));
   }, []);
-  if (!start) {
+  if (!stage) {
     return null;
+  }
+  if (stage === 'login') {
+    return <LoginScreen onDone={() => stageAfterLogin().then(setStage)} />;
+  }
+  if (stage === 'gst') {
+    return <GstSetupScreen onDone={() => setStage('app')} onSignedOut={() => setStage('login')} />;
   }
   return (
     <NavigationContainer>
       <StatusBar barStyle="dark-content" backgroundColor="#F1F3F2" />
       <Tab.Navigator
-        initialRouteName={start}
+        initialRouteName="Home"
         backBehavior="initialRoute"
         screenOptions={screenOptions}>
         <Tab.Screen
