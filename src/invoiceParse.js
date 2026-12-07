@@ -172,8 +172,11 @@ function phoneDetails(desc, brands) {
   }
   return out;
 }
-function accessoryType(desc, hsn = '') {
+function accessoryType(desc, hsn = '', own = []) {
   const d = desc.toLowerCase();
+  // a type the shop added (Smart Watch): its last word in the description ("Noise ColorFit Smartwatch")
+  const mine = own.find(x => { const w = x.toLowerCase().split(/\s+/).pop(); return w.length >= 4 && d.includes(w); });
+  if (mine) return mine;
   if (/power\s*bank/.test(d)) return 'Power bank';
   if (/mouse\s*pad/.test(d)) return 'Mouse pad';
   if (/\bmouse\b/.test(d)) return 'Mouse';
@@ -474,7 +477,7 @@ export function parseInvoice(rawRows, ctx) {
   // first guess of the category for "Add product details" (it can be changed there); with no HSN, by IMEI and name
   const guessCategory = it => (/^8528/.test(it.hsn) || (!it.hsn && /\b(tv|television|led tv|smart tv)\b/i.test(it.desc)) ? 'tv'
     : (/^8517/.test(it.hsn) || !it.hsn) && !/watch|band\b/i.test(it.desc) && (it.imeis.length > 0 || it.imeiLike || /\d+\s*gb|\b[45]g\b|phone|mobile/i.test(it.desc)) ? 'phone'
-      : accessoryType(it.desc, it.hsn) ? 'accessory' : 'other'); // 'other': Fee or Product, chosen on the invoice page
+      : accessoryType(it.desc, it.hsn, ctx.subcats) ? 'accessory' : 'other'); // 'other': Fee or Product, chosen on the invoice page
   const unknown = [];
   // fees remembered from earlier invoices: the same HSN (or none) and the same text
   const fees = ctx.fees || [];
@@ -502,7 +505,9 @@ export function parseInvoice(rawRows, ctx) {
       productUpdates.push({ id: prod.id, model: prod.model, ean: it.ean || '', article_no: it.article || '' });
     }
     const category = prod ? (prod.category || 'phone') : guessCategory(it);
-    const d = category === 'phone' ? phoneDetails(it.desc, ctx.brands) : { brand: '', ram: '', storage: '', color: '' };
+    // phones: brand, RAM, storage and colour from the description; other items: the brand from it
+    const d = category === 'phone' ? phoneDetails(it.desc, ctx.brands)
+      : { brand: phoneDetails(it.desc, ctx.brands || []).brand, ram: '', storage: '', color: '' };
     if (prod) {
       if (prod.brand) d.brand = prod.brand;
       if (category === 'phone') { d.ram = d.ram || prod.ram || ''; d.storage = d.storage || prod.storage || ''; }
@@ -513,7 +518,7 @@ export function parseInvoice(rawRows, ctx) {
       if (seen) seen.amount = r2(seen.amount + lineIncl); // the same new item on several lines: its total amount
       else {
         unknown.push({ key, hsn: it.hsn, ean: it.ean, article_no: it.article, model: it.desc, match: norm(it.desc), amount: r2(lineIncl), gst_rate: it.gstRate,
-          category, brand: d.brand, subcategory: category === 'accessory' ? accessoryType(it.desc, it.hsn) : null });
+          category, brand: d.brand, subcategory: category === 'accessory' ? accessoryType(it.desc, it.hsn, ctx.subcats) : null });
       }
     }
     const base = { ean: it.ean, article_no: it.article, name: (prod && prod.invoice_name && prod.model) || it.desc /* renamed in Products: the new name */, ...d, hsn: it.hsn, gst_rate: it.gstRate, rate: unit, disc: 0, price: 0, known: !!prod, product_id: prod ? prod.id : null, manufacturer: (prod && prod.manufacturer) || '' };
@@ -535,7 +540,7 @@ export function parseInvoice(rawRows, ctx) {
     } else {
       // accessories: one stock line per serial number when every unit has one, else one line with the qty
       // accessories and the shop's own categories (Smart Watch...): counted by qty
-      const sub = category === 'accessory' ? (prod && prod.subcategory) || accessoryType(it.desc, it.hsn) : null;
+      const sub = category === 'accessory' ? (prod && prod.subcategory) || accessoryType(it.desc, it.hsn, ctx.subcats) : null;
       const acc = { ...base, category, subcategory: sub, imei: '', imei2: '' };
       if (it.serials.length === it.qty) it.serials.forEach(sn => lines.push({ ...acc, serial: sn, qty: 1 }));
       else lines.push({ ...acc, serial: '', qty: it.qty });

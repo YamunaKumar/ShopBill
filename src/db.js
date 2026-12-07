@@ -1,6 +1,7 @@
 import { HSN_SEED, BRAND_SEED } from './seed';
 import { open } from '@op-engineering/op-sqlite';
 import { calc } from './invoice';
+import { isUnit } from './catalog';
 
 // Thin wrapper over op-sqlite so the rest of the app can use simple async helpers.
 const wrap = raw => ({
@@ -40,6 +41,11 @@ async function init() {
     CREATE TABLE IF NOT EXISTS purchase_lines(id INTEGER PRIMARY KEY, purchase_id INTEGER, inventory_id INTEGER, name TEXT, category TEXT,
       subcategory TEXT, hsn TEXT, gst_rate REAL, qty INTEGER, rate REAL, imei TEXT, imei2 TEXT);
     CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, fields TEXT, created_on TEXT);
+    CREATE TABLE IF NOT EXISTS transfers(id INTEGER PRIMARY KEY, number TEXT UNIQUE, from_shop INTEGER, to_shop INTEGER, transfer_date TEXT,
+      remarks TEXT, status TEXT, reverses_id INTEGER, created_on TEXT);
+    CREATE TABLE IF NOT EXISTS transfer_lines(id INTEGER PRIMARY KEY, transfer_id INTEGER, from_inv_id INTEGER, to_inv_id INTEGER, product_id INTEGER,
+      name TEXT, category TEXT, subcategory TEXT, qty INTEGER, cost REAL, imei TEXT, imei2 TEXT, serial TEXT);
+    CREATE TABLE IF NOT EXISTS subcats(id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, created_on TEXT);
     CREATE TABLE IF NOT EXISTS fees(id INTEGER PRIMARY KEY, name TEXT, hsn TEXT, match TEXT, created_on TEXT);
   `);
   const n = await d.getFirstAsync('SELECT COUNT(*) c FROM shops');
@@ -279,6 +285,101 @@ export async function saveCategory(name, fields) {
   if (old) await d.runAsync('UPDATE categories SET fields=? WHERE id=?', [JSON.stringify(list), old.id]);
   else await d.runAsync('INSERT INTO categories(name,fields,created_on) VALUES(?,?,?)', [n, JSON.stringify(list), new Date().toISOString()]);
   return old ? old.name : n; // the spelling already saved wins ("smart watch" = "Smart Watch")
+}
+
+// ---- Stock transfers between shops. Number ST/FY/0001 (one series for all shops, FY April to March).
+// items: [{ id: inventory id, qty }]. Everything happens in ONE transaction: a failure leaves both shops unchanged.
+//  - a phone / TV (or all of an accessory line): the stock row itself moves to the other shop;
+//  - part of an accessory line: the source qty goes down and the same item in the other shop goes up (or a copy is added).
+// reverses: the id of the transfer this one undoes (that transfer becomes 'reversed'). A transfer is never deleted.
+export async function createTransfer({ fromShop, toShop, date, remarks, items, reverses = null }) {
+  if (!fromShop || !toShop || fromShop === toShop) throw new Error('Choose two different shops.');
+  if (!items.length) throw new Error('Choose at least one item.');
+  const d = await db();
+  const cols = (await d.getAllAsync('PRAGMA table_info(inventory)')).map(c => c.name).filter(c => c !== 'id' && c !== 'shop_id' && c !== 'qty');
+  let id, number;
+  await d.withTransactionAsync(async () => {
+    const fy = fyOf(new Date(date));
+    const last = await d.getFirstAsync("SELECT MAX(CAST(substr(number, length(?) + 1) AS INTEGER)) n FROM transfers WHERE number LIKE ? || '%'", [`ST/${fy}/`, `ST/${fy}/`]);
+    number = `ST/${fy}/${String(((last && last.n) || 0) + 1).padStart(4, '0')}`;
+    const lines = [];
+    for (const it of items) {
+      const n = parseInt(it.qty, 10) || 0;
+      const r = await d.getFirstAsync('SELECT * FROM inventory WHERE id=?', [it.id]);
+      // re-checked inside the transaction: a second tap or a sale in between cannot move stock twice
+      if (!r || r.shop_id !== fromShop || r.status !== 'in_stock' || n < 1 || r.qty < n) {
+        throw new Error(`${r ? r.name : 'An item'} is no longer available in the From shop (or not that many).`);
+      }
+      let toId = r.id;
+      // the same item already in the other shop (accessories / own categories without IMEI or serial number)
+      const loose = !isUnit(r.category || 'phone') && !r.imei && !r.serial;
+      const same = loose ? await d.getFirstAsync(
+        `SELECT id FROM inventory WHERE shop_id=? AND status='in_stock' AND name=? AND COALESCE(category,'')=? AND COALESCE(subcategory,'')=?
+           AND COALESCE(product_id,0)=? AND COALESCE(cost,0)=? AND COALESCE(price,0)=? AND COALESCE(serial,'')='' AND COALESCE(imei,'')=''`,
+        [toShop, r.name, r.category || '', r.subcategory || '', r.product_id || 0, r.cost || 0, r.price || 0]) : null;
+      // a line made by an earlier transfer (not on any supplier invoice or bill) goes back into that item instead of staying a second line
+      const onlyTransfer = same && n === r.qty
+        && !(await d.getFirstAsync('SELECT 1 FROM purchase_lines WHERE inventory_id=? UNION SELECT 1 FROM invoice_lines WHERE inventory_id=?', [r.id, r.id]));
+      if (onlyTransfer) {
+        await d.runAsync('UPDATE inventory SET qty=qty+? WHERE id=?', [n, same.id]);
+        await d.runAsync('DELETE FROM inventory WHERE id=?', [r.id]);
+        toId = same.id;
+      } else if (n === r.qty) {
+        await d.runAsync('UPDATE inventory SET shop_id=? WHERE id=?', [toShop, r.id]);
+      } else {
+        await d.runAsync('UPDATE inventory SET qty=qty-? WHERE id=?', [n, r.id]);
+        if (same) {
+          await d.runAsync('UPDATE inventory SET qty=qty+? WHERE id=?', [n, same.id]);
+          toId = same.id;
+        } else {
+          toId = (await d.runAsync(`INSERT INTO inventory(${cols.join(',')},shop_id,qty) SELECT ${cols.join(',')},?,? FROM inventory WHERE id=?`,
+            [toShop, n, r.id])).lastInsertRowId;
+        }
+      }
+      lines.push([r.id, toId, r.product_id || null, r.name, r.category || null, r.subcategory || null, n, r.cost || 0, r.imei || null, r.imei2 || null, r.serial || null]);
+    }
+    id = (await d.runAsync('INSERT INTO transfers(number,from_shop,to_shop,transfer_date,remarks,status,reverses_id,created_on) VALUES(?,?,?,?,?,?,?,?)',
+      [number, fromShop, toShop, date, (remarks || '').trim() || null, 'completed', reverses, new Date().toISOString()])).lastInsertRowId;
+    for (const l of lines) {
+      await d.runAsync('INSERT INTO transfer_lines(transfer_id,from_inv_id,to_inv_id,product_id,name,category,subcategory,qty,cost,imei,imei2,serial) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+        [id, ...l]);
+    }
+    if (reverses) await d.runAsync("UPDATE transfers SET status='reversed' WHERE id=? AND status='completed'", [reverses]);
+  });
+  return { id, number };
+}
+
+// Undo a completed transfer: the same items go back, if they are still in stock in the shop they were sent to.
+export async function reverseTransfer(tid) {
+  const d = await db();
+  const t = await d.getFirstAsync('SELECT * FROM transfers WHERE id=?', [tid]);
+  if (!t || t.status !== 'completed') throw new Error('Only a completed transfer can be reversed.');
+  if (t.reverses_id) throw new Error('This transfer is itself a reversal.');
+  const lines = await d.getAllAsync('SELECT * FROM transfer_lines WHERE transfer_id=?', [tid]);
+  const need = {};
+  for (const l of lines) need[l.to_inv_id] = (need[l.to_inv_id] || 0) + l.qty;
+  return createTransfer({ fromShop: t.to_shop, toShop: t.from_shop, date: new Date().toISOString(), remarks: `Reversal of ${t.number}`,
+    items: Object.entries(need).map(([id, qty]) => ({ id: Number(id), qty })), reverses: tid });
+}
+
+// ---- Accessory types added by the shop (e.g. Smart Watch), after the built-in ones (SUBCATS in catalog.js)
+export const customSubcats = async () => (await (await db()).getAllAsync('SELECT name FROM subcats ORDER BY id')).map(r => r.name);
+export async function addSubcat(name) {
+  const d = await db();
+  const n = name.trim();
+  const old = await d.getFirstAsync('SELECT name FROM subcats WHERE name=?', [n]);
+  if (!old) await d.runAsync('INSERT INTO subcats(name,created_on) VALUES(?,?)', [n, new Date().toISOString()]);
+  return old ? old.name : n; // the spelling already saved wins
+}
+// a new name for an added type: also on the stock, products and supplier invoice lines that use it
+export async function renameSubcat(from, to) {
+  const d = await db();
+  const n = to.trim();
+  await d.withTransactionAsync(async () => {
+    await d.runAsync('UPDATE subcats SET name=? WHERE name=?', [n, from]);
+    for (const tb of ['inventory', 'products', 'purchase_lines']) await d.runAsync(`UPDATE ${tb} SET subcategory=? WHERE subcategory=?`, [n, from]);
+  });
+  return n;
 }
 
 // ---- Fees remembered from supplier invoices (delivery fee, packing...): never stock. A later invoice line with the

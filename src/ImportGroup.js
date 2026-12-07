@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { DEFAULT_SUB, INCH_OPTIONS, RAM_OPTIONS, STORAGE_OPTIONS, SUBCATS, catLabel, guessInch } from './catalog';
+import { DEFAULT_SUB, INCH_OPTIONS, OTHER, RAM_OPTIONS, STORAGE_OPTIONS, catLabel, guessInch } from './catalog';
 import { luhnValid } from './invoiceParse';
 import { money } from './invoice';
 import Scanner from './Scanner';
+import SubcatChips from './SubcatChips';
 import { Btn, Card, Chip, Field, s, C } from './ui';
 
 // One product of the supplier invoice (same description + EAN on the PDF), opened from the item list and shown as ONE
@@ -18,20 +19,21 @@ import { Btn, Card, Chip, Field, s, C } from './ui';
 // Phones: "saved" and "IMEI complete" (IMEI 1 entered) are two separate states.
 // Props: items = rows of the product (each with a uid), allRows (to refuse an IMEI or serial used twice),
 // onPatch({ uid: { field: value } }), onRemove(uid), onClose.
-const infoTitle = c => (c === 'phone' ? 'Phone Information' : c === 'tv' ? 'TV Information' : c === 'accessory' ? 'Accessory Information'
+const infoTitle = c => (c === 'phone' ? 'Phone Information' : c === 'tv' ? 'TV Information' : c === 'accessory' ? 'Accessory Information' : c === OTHER ? 'New Item Information'
   : `${c || 'Item'} Information`);
 const str = v => (v === null || v === undefined ? '' : String(v));
 const num = v => Number(v) || 0;
 const rupees = v => `₹ ${money(num(v))}`;
 const infoOf = r => ({ name: str(r.name), brand: str(r.brand), manufacturer: str(r.manufacturer), color: str(r.color), storage: str(r.storage),
   inch: str(r.inch) || (r.category === 'tv' ? guessInch(r.name) : ''),
-  ram: str(r.ram), subcategory: r.subcategory || DEFAULT_SUB });
+  ram: str(r.ram), subcategory: r.subcategory || (r.category === 'accessory' ? DEFAULT_SUB : '') });
 const unitOf = r => ({ imei: str(r.imei), imei2: str(r.imei2), serial: str(r.serial) });
 const imeiFixed = r => !!r.imei && (r.imeiLocked || r.saved); // read from the PDF, or saved
 
 // canDelete: false on a saved invoice (its stock is deleted with the whole invoice)
 // readOnly: view only (a sold item on a customer invoice): no pencil, trash, typing or Save
-export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose, canDelete = true, title = 'Invoice item', readOnly = false }) {
+// lockQty: the quantity cannot be changed (a saved supplier invoice)
+export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose, canDelete = true, title = 'Invoice item', readOnly = false, lockQty = false }) {
   const first = items && items[0];
   const anySaved = !!items && items.some(r => r.saved);
   const [info, setInfo] = useState(() => (first ? infoOf(first) : {}));
@@ -40,6 +42,7 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
   const [editInfo, setEditInfo] = useState(!anySaved && !readOnly); // first entry: editable; after saving, the pencil opens it
   const [openUnit, setOpenUnit] = useState(null); // the phone whose IMEI 2 / serial number boxes are open
   const [dirty, setDirty] = useState(false);
+  const [qtyIn, setQtyIn] = useState(() => String((first && parseInt(first.qty, 10)) || 1)); // typed quantity (other categories)
   const [scanFor, setScanFor] = useState(null); // { uid, k: 'imei' | 'imei2' }
 
   // keep one draft per unit (a unit may have been removed)
@@ -50,7 +53,12 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
 
   if (!first) return null;
   const cat = first.category, phone = cat === 'phone', acc = cat === 'accessory', tv = cat === 'tv';
-  const qty = items.reduce((t, r) => t + (parseInt(r.qty, 10) || 0), 0);
+  // a new item from a supplier invoice whose category is not known yet (Smart Watch ...): it becomes an accessory
+  // when its accessory type is chosen
+  const newCat = cat === OTHER, accLike = acc || newCat;
+  // the quantity can be typed for accessories and the shop's own categories: one stock line without a serial number
+  const canQty = !readOnly && !lockQty && !phone && !tv && items.length === 1 && !first.serial;
+  const qty = canQty ? parseInt(qtyIn, 10) || 0 : items.reduce((t, r) => t + (parseInt(r.qty, 10) || 0), 0);
   const total = qty * num(sell);
 
   const setI = k => v => { setInfo(x => ({ ...x, [k]: v })); setDirty(true); };
@@ -64,6 +72,8 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
   const save = () => {
     if (editInfo && !info.name.trim()) return Alert.alert('Enter the model name');
     if (!(num(sell) > 0)) return Alert.alert('Enter the selling price', 'The selling price per unit is required.');
+    if (accLike && !info.subcategory) return Alert.alert('Choose the accessory type', 'Pick the type, or tap + to add a new one (e.g. Smart Watch).');
+    if (canQty && !(qty >= 1)) return Alert.alert('Check the quantity', 'The quantity must be 1 or more.');
     const seen = new Set();
     const others = allRows.filter(x => !items.includes(x));
     if (phone) {
@@ -86,10 +96,12 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
       const u = units[r.uid];
       const pt = { saved: true, price: String(num(sell)), priceTyped: true };
       if (phone) Object.assign(pt, { imei: u.imei.trim(), imei2: u.imei2.trim(), serial: u.serial.trim() });
+      if (canQty) pt.qty = qty;
+      if (accLike) Object.assign(pt, { category: 'accessory', subcategory: info.subcategory });
       if (editInfo) {
         Object.assign(pt, { name: info.name.trim(), brand: info.brand.trim(), manufacturer: info.manufacturer.trim(),
           color: tv ? r.color : info.color.trim(), inch: tv ? info.inch.trim() : r.inch,
-          storage: phone ? info.storage.trim() : r.storage, ram: phone ? info.ram.trim() : r.ram, subcategory: acc ? info.subcategory : r.subcategory });
+          storage: phone ? info.storage.trim() : r.storage, ram: phone ? info.ram.trim() : r.ram });
       }
       patches[r.uid] = pt;
     }
@@ -118,7 +130,10 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
   // TVs: Inch instead of Colour
   const cells = [['Brand', info.brand], tv ? ['Inch', info.inch ? `${info.inch} Inch` : ''] : ['Colour', info.color]];
   if (phone) cells.push(['Memory', info.storage], ['RAM', info.ram]);
-  if (acc) cells.push(['Accessory type', info.subcategory]);
+  // other items: the model (from the invoice description) first and the HSN (from the invoice, fixed) last
+  if (!phone && !tv) cells.unshift(['Model', info.name]);
+  if (accLike) cells.push(['Accessory type', info.subcategory]);
+  if (!phone && !tv) cells.push(['HSN', str(first.hsn)]);
   const unitWord = phone ? 'IMEI Numbers' : 'Serial Numbers';
 
   return (
@@ -137,7 +152,7 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
               <View style={{ flex: 1 }}>
                 <Text style={st.title}>{info.name || first.name}</Text>
                 <Text style={[s.mute, { fontSize: 12 }]}>
-                  {catLabel(cat, first.subcategory)}{readOnly ? '' : ` · Saved ${saved} of ${items.length}${phone ? ` · IMEI pending ${pendingImei}` : ''}`}
+                  {catLabel(accLike && info.subcategory ? 'accessory' : cat, info.subcategory)}{readOnly ? '' : ` · Saved ${saved} of ${items.length}${phone ? ` · IMEI pending ${pendingImei}` : ''}`}
                 </Text>
               </View>
               {!readOnly && <TouchableOpacity onPress={() => setEditInfo(x => !x)} accessibilityLabel="Edit the product details" hitSlop={8}
@@ -167,12 +182,16 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
                       {INCH_OPTIONS.map(x => <Chip key={x} title={`${x} Inch`} on={info.inch === x} onPress={() => setI('inch')(x)} />)}
                     </ScrollView>
                   )}
-                  {acc && (
+                  {accLike && (
                     <View>
-                      <Text style={s.label}>Accessory type</Text>
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
-                        {SUBCATS.map(x => <Chip key={x} title={x} on={info.subcategory === x} onPress={() => setI('subcategory')(x)} />)}
-                      </ScrollView>
+                      <Text style={s.label}>Accessory type {!info.subcategory && <Text style={{ color: C.warn }}>* choose one</Text>}</Text>
+                      <SubcatChips value={info.subcategory} onSelect={setI('subcategory')} />
+                    </View>
+                  )}
+                  {!phone && !tv && (
+                    <View>
+                      <Text style={s.label}>HSN (from the invoice)</Text>
+                      <Text style={[s.input, st.box, st.fixed, { marginBottom: 6 }]}>{str(first.hsn) || '-'}</Text>
                     </View>
                   )}
                   {phone && (
@@ -206,7 +225,10 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
                 <View style={s.row}>
                   <View style={{ flex: 1, marginRight: 10 }}>
                     <Text style={st.label}>{phone ? 'Quantity (Total IMEIs)' : 'Quantity'} {!readOnly && <Text style={{ color: C.warn }}>*</Text>}</Text>
-                    <Text style={[s.input, st.box]}>{qty}</Text>
+                    {canQty
+                      ? <TextInput style={[s.input, st.box]} value={qtyIn} keyboardType="number-pad" maxLength={5}
+                          onChangeText={v => { setQtyIn(v.replace(/\D/g, '')); setDirty(true); }} />
+                      : <Text style={[s.input, st.box]}>{qty}</Text>}
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={st.label}>Purchased Price (per unit)</Text>

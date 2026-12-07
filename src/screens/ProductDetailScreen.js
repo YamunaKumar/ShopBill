@@ -4,8 +4,9 @@ import { useFocusEffect } from '@react-navigation/native';
 import { db, findManufacturer } from '../db';
 import { fmtShow } from '../dt';
 import { money } from '../invoice';
-import { CATEGORIES, DEFAULT_SUB, SUBCATS, catLabel, validEan } from '../catalog';
-import { Btn, Card, Chip, Field, H, Segmented, s, C } from '../ui';
+import { CATEGORIES, DEFAULT_SUB, catLabel, validEan } from '../catalog';
+import SubcatChips from '../SubcatChips';
+import { Btn, Card, Field, H, Segmented, s, C } from '../ui';
 
 const Row = ({ k, v }) => (
   <View style={{ flexDirection: 'row', paddingVertical: 6, borderBottomWidth: 1, borderColor: C.line }}>
@@ -130,9 +131,7 @@ export default function ProductDetailScreen({ route, navigation }) {
             {e.category === 'accessory' && (
               <View>
                 <Text style={s.label}>Sub category</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
-                  {SUBCATS.map(x => <Chip key={x} title={x} on={e.subcategory === x} onPress={() => set('subcategory')(x)} />)}
-                </ScrollView>
+                <SubcatChips value={e.subcategory} onSelect={set('subcategory')} />
               </View>
             )}
             <View style={s.row}>

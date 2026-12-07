@@ -10,12 +10,12 @@ import ShopPicker from '../ShopPicker';
 import { useShop } from '../useShop';
 import { Chevron, G } from '../InvoiceUI';
 import ImportGroup, { TrashIcon } from '../ImportGroup';
-import { Btn, Card, Chip, DateTimeField, Dropdown, Field, H, ScanIconButton, Segmented, s, C } from '../ui';
+import SubcatChips, { useSubcats } from '../SubcatChips';
+import { Btn, Card, Chip, DateTimeField, Dropdown, Field, ScanIconButton, Segmented, s, C } from '../ui';
 
 const blank = { ean: '', name: '', brand: '', color: '', inch: '', ram: '', storage: '', mrp: '', hsn: '8517', gst_rate: '18', imei: '', imei2: '', serial: '', cost: '', price: '', qty: '1' };
 const RAM_OPTIONS = ['2 GB', '3 GB', '4 GB', '6 GB', '8 GB', '12 GB', '16 GB', '32 GB', '64 GB'];
 const STORAGE_OPTIONS = ['32 GB', '64 GB', '128 GB', '256 GB', '512 GB', '1 TB'];
-const SUBCATS = ['Headset', 'Charger', 'Power bank', 'Mouse pad', 'Mouse'];
 const DEFAULT_SUB = 'Headset';
 const CATEGORIES = [{ id: 'phone', label: 'Phone' }, { id: 'tv', label: 'TV' }, { id: 'accessory', label: 'Accessories' }];
 const looksLikeImei = v => /^\d{14,16}$/.test(v);
@@ -43,6 +43,7 @@ const HINTS = {
 export default function InventoryScreen({ route }) {
   const { shops, activeId, shop, pick } = useShop();
   const [items, setItems] = useState([]);
+  const subcats = useSubcats(); // built-in and added accessory types
   const [f, setF] = useState(blank);
   const [mfr, setMfr] = useState('');            // manufacturer, from the Brand list
   const [eanMsg, setEanMsg] = useState('');
@@ -138,9 +139,10 @@ export default function InventoryScreen({ route }) {
           const cur = items.find(x => `i${x.id}` === uid);
           if (!cur) continue;
           const n = { ...asRow(cur), ...pt };
-          await d.runAsync('UPDATE inventory SET name=?,brand=?,color=?,storage=?,ram=?,inch=?,imei=?,imei2=?,serial=?,price=? WHERE id=?',
+          await d.runAsync('UPDATE inventory SET name=?,brand=?,color=?,storage=?,ram=?,inch=?,imei=?,imei2=?,serial=?,price=?,qty=?,category=?,subcategory=? WHERE id=?',
             [n.name, n.brand || null, n.color || null, n.storage || null, n.ram || null, n.inch || null, n.imei || null, n.imei2 || null,
-             n.serial || null, Number(n.price) || 0, cur.id]);
+             n.serial || null, Number(n.price) || 0, pt.qty != null ? Number(pt.qty) : cur.qty, n.category || cur.category,
+             n.category === 'accessory' ? n.subcategory || null : cur.subcategory, cur.id]);
         }
       });
       load();
@@ -272,10 +274,16 @@ export default function InventoryScreen({ route }) {
   if (formOpen) {
     return (
       <View style={s.screen}>
+        {/* top bar: the form title and Cancel (close without saving) */}
+        <View style={sk.formTop}>
+          <Text style={sk.formTitle}>{editId ? 'Edit item' : 'Add stock'}</Text>
+          <TouchableOpacity onPress={closeForm} style={sk.cancelBtn} activeOpacity={0.7} hitSlop={10} accessibilityLabel="Close without saving">
+            <Text style={sk.cancelX}>{'✕'}</Text>
+          </TouchableOpacity>
+        </View>
         <ScrollView keyboardShouldPersistTaps="handled">
             <ShopPicker shops={shops} activeId={activeId} shop={formShop} onPick={pickFormShop}
               label={editId ? 'Shop (this item is saved under this shop)' : 'Shop (new stock is saved under this shop)'} />
-            <H>{editId ? 'Edit item' : 'Add stock'}</H>
             <Card style={editId ? { borderColor: C.main, borderWidth: 2 } : null}>
               {!!editId && <Text style={{ color: C.main, marginBottom: 8 }}>Editing an existing item. Tap Cancel to go back without saving.</Text>}
               <Segmented value={cat} options={CATEGORIES} onSelect={switchCat} />
@@ -292,9 +300,7 @@ export default function InventoryScreen({ route }) {
               ) : cat === 'tv' ? null : (
                 <View>
                   <Text style={s.label}>Accessory type</Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
-                    {SUBCATS.map(x => <Chip key={x} title={x} on={sub === x} onPress={() => { setSub(x); if (!editId) applyType('accessory', x); }} />)}
-                  </ScrollView>
+                  <SubcatChips value={sub} onSelect={x => { setSub(x); if (!editId) applyType('accessory', x); }} />
                 </View>
               )}
               <View style={s.row}>
@@ -375,7 +381,7 @@ export default function InventoryScreen({ route }) {
     );
   }
 
-  const typeChips = [['all', 'All types'], ['phone', 'Phones'], ['tv', 'TVs'], ...SUBCATS.map(x => [x, x]),
+  const typeChips = [['all', 'All types'], ['phone', 'Phones'], ['tv', 'TVs'], ...subcats.map(x => [x, x]),
     // categories the shop added from supplier invoices (Smart Watch...)
     ...[...new Set(items.map(i => i.category).filter(c => c && !['phone', 'tv', 'accessory'].includes(c)))].map(c => [`c:${c}`, c])];
   return (
@@ -488,6 +494,10 @@ export default function InventoryScreen({ route }) {
 }
 
 const sk = StyleSheet.create({
+  formTop: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, borderRadius: 10, paddingVertical: 8, paddingLeft: 14, paddingRight: 8, marginBottom: 10 },
+  formTitle: { flex: 1, fontSize: 18, fontWeight: '800', color: G.ink },
+  cancelBtn: { paddingHorizontal: 10, paddingVertical: 4 },
+  cancelX: { color: C.btn, fontSize: 24, fontWeight: '800' },
   search: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderWidth: 1, borderColor: C.btn, borderRadius: 8, paddingLeft: 12, marginBottom: 12 },
   countBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, borderRadius: 8, paddingLeft: 14, paddingRight: 6, paddingTop: 8, marginBottom: 10 },
   card: { backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: G.line, padding: 14, marginBottom: 12, elevation: 1 },

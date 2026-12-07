@@ -4,8 +4,9 @@ import { useFocusEffect } from '@react-navigation/native';
 import { db, createPurchase, deletePurchase, findProductByEan, findManufacturer, hsnForType } from '../db';
 import { fmtInput, fmtShow, parseInput } from '../dt';
 import { money } from '../invoice';
-import { CATEGORIES, DEFAULT_SUB, RAM_OPTIONS, STORAGE_OPTIONS, SUBCATS, catLabel, guessInch, isUnit, itemTypeOf, validEan } from '../catalog';
+import { CATEGORIES, DEFAULT_SUB, RAM_OPTIONS, STORAGE_OPTIONS, catLabel, guessInch, isUnit, itemTypeOf, validEan } from '../catalog';
 import ImportGroup, { TrashIcon } from '../ImportGroup';
+import SubcatChips from '../SubcatChips';
 import { Badge, Chevron, G, GSection, Tile } from '../InvoiceUI';
 import Scanner from '../Scanner';
 import ShopPicker from '../ShopPicker';
@@ -142,6 +143,8 @@ export default function PurchaseScreen() {
     setLn({ ...blankLine, category: ln.category, subcategory: ln.subcategory, hsn: ln.hsn, gst_rate: ln.gst_rate });
     setEanMsg(''); setFound(null);
   };
+  // ✕ / Cancel on the by-hand entry: clear what was typed and fold it back to the "Add an item by hand" button
+  const cancelEntry = () => { setLn(blankLine); setEanMsg(''); setScan(null); setHideEntry(true); };
   const addLine = () => {
     const rate = Number(ln.rate), qty = oneEach ? 1 : parseInt(ln.qty, 10);
     if (!ln.name.trim()) return Alert.alert(oneEach ? 'Enter the model name' : 'Enter the item name');
@@ -283,6 +286,10 @@ export default function PurchaseScreen() {
             [n.name, n.brand || null, n.color || null, n.storage || null, n.ram || null, n.inch || null, n.imei || null, n.imei2 || null,
              n.serial || null, Number(n.price) || 0, r.inv_id]);
           await d.runAsync('UPDATE purchase_lines SET imei=?, imei2=? WHERE inventory_id=?', [n.imei || null, n.imei2 || null, r.inv_id]);
+          if (n.category === 'accessory') { // an item given its accessory type (e.g. Smart Watch) after saving
+            await d.runAsync("UPDATE inventory SET category='accessory', subcategory=? WHERE id=?", [n.subcategory || null, r.inv_id]);
+            await d.runAsync("UPDATE purchase_lines SET category='accessory', subcategory=? WHERE inventory_id=?", [n.subcategory || null, r.inv_id]);
+          }
         }
       });
       if (after) after();
@@ -427,7 +434,7 @@ export default function PurchaseScreen() {
           const g = groupRows(base).find(([k]) => k === listItem.key);
           return g ? (
             <ImportGroup items={g[1]} allRows={Object.values(savedRows).flat()} canDelete={false}
-              onPatch={patches => saveToStock(base, patches)} onRemove={() => {}} onClose={() => setListItem(null)} />
+              onPatch={patches => saveToStock(base, patches)} onRemove={() => {}} onClose={() => setListItem(null)} lockQty />
           ) : null;
         })()}
       </ScrollView>
@@ -549,13 +556,18 @@ export default function PurchaseScreen() {
           {hideEntry ? (
             <Btn title="Add an item by hand" kind="ghost" onPress={() => setHideEntry(false)} />
           ) : (<>
+        {/* the by-hand entry, between the invoice items: its title and ✕ (close without adding) */}
+        <View style={pg.entryTop}>
+          <Text style={pg.entryTitle}>Add an item by hand</Text>
+          <TouchableOpacity onPress={cancelEntry} hitSlop={10} style={{ paddingHorizontal: 10, paddingVertical: 4 }} accessibilityLabel="Close without adding">
+            <Text style={pg.entryX}>{'✕'}</Text>
+          </TouchableOpacity>
+        </View>
         <Segmented value={ln.category} options={CATEGORIES} onSelect={switchCat} />
         {ln.category === 'accessory' && (
           <View>
             <Text style={s.label}>Accessory type</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
-              {SUBCATS.map(x => <Chip key={x} title={x} on={ln.subcategory === x} onPress={() => { setL('subcategory')(x); applyType('accessory', x); }} />)}
-            </ScrollView>
+            <SubcatChips value={ln.subcategory} onSelect={x => { setL('subcategory')(x); applyType('accessory', x); }} />
           </View>
         )}
         <View style={s.row}>
@@ -602,7 +614,10 @@ export default function PurchaseScreen() {
           <Field style={{ flex: 1 }} label="Selling price" value={ln.price} onChangeText={setLPrice} keyboardType="decimal-pad" />
         </View>
         <Field label="Discount on this item (Rs, optional)" value={ln.disc} onChangeText={setL('disc')} keyboardType="decimal-pad" />
-        <Btn title="Add item to invoice" onPress={addLine} />
+        <View style={s.row}>
+          <Btn title="Add item to invoice" onPress={addLine} style={{ flex: 2, marginRight: 8 }} />
+          <Btn title="Cancel" kind="ghost" onPress={cancelEntry} style={{ flex: 1 }} />
+        </View>
           </>)}
         </View>}
       </GSection>
@@ -638,7 +653,7 @@ export default function PurchaseScreen() {
       </>)}
       {!!openGroup && (
         <ImportGroup items={(groups.find(([g]) => g === openGroup) || [null, null])[1]} allRows={rows}
-          onPatch={viewing ? persistPatch : patchRows} onRemove={removeRow} canDelete={!viewing} onClose={() => setOpenGroup(null)} />
+          onPatch={viewing ? persistPatch : patchRows} onRemove={removeRow} canDelete={!viewing} lockQty={!!viewing} onClose={() => setOpenGroup(null)} />
       )}
       <Scanner visible={!!scan} onClose={() => setScan(null)} hint={scan === 'ean' ? 'Point at the EAN barcode (13 digits)' : 'Point at the IMEI barcode (15 digits)'}
         accept={scan === 'ean' ? (v => /^\d{8,13}$/.test(v)) : (v => /^\d{14,16}$/.test(v))}
@@ -700,6 +715,9 @@ function ItemRow({ rs, onPress, onDelete }) {
 }
 
 const pg = StyleSheet.create({
+  entryTop: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, borderRadius: 10, paddingVertical: 6, paddingLeft: 12, paddingRight: 6, marginBottom: 10 },
+  entryTitle: { flex: 1, fontSize: 16, fontWeight: '800', color: G.ink },
+  entryX: { color: C.btn, fontSize: 22, fontWeight: '800' },
   invCard: { backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: G.line, marginBottom: 10, overflow: 'hidden' },
   supCard: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: G.line, marginBottom: 12, overflow: 'hidden', elevation: 2 },
   supHead: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, paddingHorizontal: 14, paddingVertical: 14 },

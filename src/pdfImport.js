@@ -61,7 +61,9 @@ export async function importContext(d) {
   const prodHsn = products.map(p => (p.hsn || '').slice(0, 4)).filter(x => /^\d{4}$/.test(x));
   // fees remembered from earlier invoices (delivery fee...): shown as service charges, never stock
   const fees = await d.getAllAsync('SELECT name, hsn, match FROM fees');
-  return { shopGstins: shops.map(s => s.gstin), brands, products, fees,
+  // accessory types the shop added (Smart Watch...): recognised in item descriptions
+  const subcats = (await d.getAllAsync('SELECT name FROM subcats ORDER BY id')).map(r => r.name);
+  return { shopGstins: shops.map(s => s.gstin), brands, products, fees, subcats,
     hsnPrefixes: [...new Set([...hsn.map(h => h.hsn4), ...EXTRA_HSN, ...prodHsn])], hsnRates };
 }
 

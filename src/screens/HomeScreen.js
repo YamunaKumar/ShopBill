@@ -8,6 +8,7 @@ import { Card, H, s, C } from '../ui';
 const TILES = [
   ['Bill', 'New bill', 'Sell items and make an invoice'],
   ['Stock', 'Stock', 'Phones and accessories'],
+  ['Transfers', 'Stock transfer', 'Move stock between your shops, with history'],
   ['Products', 'Products', 'EAN, manufacturer, HSN and GST % of each model'],
   ['Invoices', 'Invoices', 'Customer and supplier invoices'],
   ['Buyers', 'Buyers', 'Buyer history'],

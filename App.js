@@ -15,6 +15,9 @@ import ProductDetailScreen from './src/screens/ProductDetailScreen';
 import HomeScreen from './src/screens/HomeScreen';
 import InvoiceDetailScreen from './src/screens/InvoiceDetailScreen';
 import InvoicePdfScreen from './src/screens/InvoicePdfScreen';
+import TransfersScreen from './src/screens/TransfersScreen';
+import NewTransferScreen from './src/screens/NewTransferScreen';
+import TransferDetailScreen from './src/screens/TransferDetailScreen';
 import {DownloadIcon, PdfIcon, ShareIcon} from './src/Icons';
 import {downloadInvoicePdf, printInvoice, shareInvoicePdf} from './src/invoice';
 import {MenuButton} from './src/Menu';
@@ -132,6 +135,16 @@ const stockOptions = ({navigation}) => ({
   headerRight: () => <AddStock navigation={navigation} />,
 });
 
+// Stock transfer: the new-transfer form and one transfer's details go back to the history
+const newTransferOptions = ({navigation}) => ({
+  title: 'New Stock Transfer',
+  headerLeft: () => <BackArrow onPress={() => navigation.navigate('Transfers')} />,
+});
+const transferDetailOptions = ({navigation, route}) => ({
+  title: route.params?.number || 'Stock transfer',
+  headerLeft: () => <BackArrow onPress={() => navigation.navigate('Transfers')} />,
+});
+
 const productDetailOptions = ({navigation}) => ({
   title: 'Product',
   headerLeft: () => <BackToProducts navigation={navigation} />,
@@ -167,6 +180,21 @@ export default function App() {
           name="Stock"
           component={InventoryScreen}
           options={stockOptions}
+        />
+        <Tab.Screen
+          name="Transfers"
+          component={TransfersScreen}
+          options={{title: 'Stock Transfer'}}
+        />
+        <Tab.Screen
+          name="NewTransfer"
+          component={NewTransferScreen}
+          options={newTransferOptions}
+        />
+        <Tab.Screen
+          name="TransferDetail"
+          component={TransferDetailScreen}
+          options={transferDetailOptions}
         />
         <Tab.Screen name="Products" component={ProductsScreen} />
         <Tab.Screen name="Buyers" component={CustomersScreen} />

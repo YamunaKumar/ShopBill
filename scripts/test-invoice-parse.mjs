@@ -76,7 +76,10 @@ const ctx = {
 {
   const u = P.parseInvoice(rows, { ...ctx, products: [] });
   eq('unknown products are listed', u.unknown.map(x => [x.hsn, x.ean, x.model, x.category, x.brand, x.subcategory]),
-    [['85171300', EAN, 'OPPO F35 5G 6/128GB Wave Blue', 'phone', 'OPPO', null], ['851830', '', 'boAt Airdopes 141 TWS Earbuds', 'accessory', '', 'Headset']]);
+    [['85171300', EAN, 'OPPO F35 5G 6/128GB Wave Blue', 'phone', 'OPPO', null], ['851830', '', 'boAt Airdopes 141 TWS Earbuds', 'accessory', 'boAt', 'Headset']]);
+  // an accessory type added by the shop is recognised in the description
+  const w = P.parseInvoice(rows, { ...ctx, products: [], subcats: ['Earbuds'] });
+  eq('own accessory type recognised', w.unknown[1].subcategory, 'Earbuds');
   eq('unknown products are a problem', u.problems, ['2 product(s) on this invoice are new. Check their details in the item list; they are added to your Products list when you save.']);
 }
 const r = P.parseInvoice(rows, ctx);
