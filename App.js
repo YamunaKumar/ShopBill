@@ -21,6 +21,8 @@ import TransferDetailScreen from './src/screens/TransferDetailScreen';
 import {DownloadIcon, PdfIcon, ShareIcon} from './src/Icons';
 import {downloadInvoicePdf, printInvoice, shareInvoicePdf} from './src/invoice';
 import {MenuButton} from './src/Menu';
+import {startAutoSync} from './src/sync';
+import CloudScreen from './src/screens/CloudScreen';
 
 const Tab = createBottomTabNavigator();
 
@@ -154,7 +156,10 @@ export default function App() {
   const [start, setStart] = useState(null);
   // The app always opens on Home.
   useEffect(() => {
-    activeShop().finally(() => setStart('Home'));
+    activeShop().finally(() => {
+      setStart('Home');
+      startAutoSync(); // cloud sync (does nothing until it is set up under menu > Cloud sync)
+    });
   }, []);
   if (!start) {
     return null;
@@ -200,6 +205,11 @@ export default function App() {
         <Tab.Screen name="Buyers" component={CustomersScreen} />
         <Tab.Screen name="Invoices" component={InvoicesScreen} />
         <Tab.Screen name="Shop" component={ShopScreen} />
+        <Tab.Screen
+          name="Cloud"
+          component={CloudScreen}
+          options={{title: 'Cloud sync'}}
+        />
         <Tab.Screen
           name="PurchaseDetail"
           component={PurchaseDetailScreen}
