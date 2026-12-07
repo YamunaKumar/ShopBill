@@ -21,7 +21,7 @@ Paste this file into the project root as `CLAUDE.md` so Claude in VS Code has fu
 **Navigation:** bottom tabs removed. `Home` (master page: shop name/GSTIN, stock counts, today's sales and purchases, shortcuts) opens first; hamburger menu (top left) opens Home, New bill, Stock, Buyers, Invoices, Shop. Implemented as a bottom-tab navigator with the tab bar hidden (no new native deps). App starts on Shop if the active shop has no GSTIN.
 
 **Stock (`InventoryScreen`):**
-- Category switch **Phone | Accessories**. Phone: model name, brand, colour, **Memory (storage)** chips 32 GB to 1 TB, **RAM** chips, MRP, IMEI 1, IMEI 2, serial, label OCR scan, barcode scan buttons; qty fixed at 1. Accessories: scrollable sub-category chips (Headset default, Charger, Power bank, Mouse pad, Mouse); IMEI/serial/memory/RAM hidden; qty editable.
+- Category switch **Phone | Accessories**. Phone: model name, brand, colour, **Memory (storage)** chips 32 GB to 1 TB, **RAM** chips, MRP, IMEI 1, IMEI 2, serial, label OCR scan, barcode scan buttons; qty fixed at 1. Accessories: scrollable sub-category chips (Headset default, Charger, Power bank, Mouse pad, Mouse, then the shop's own types such as Smart Watch from table `subcats`; `src/SubcatChips.js`: a + chip opens a text box, saved on Done/leave; tapping a selected own type renames it everywhere); IMEI/serial/memory/RAM hidden; qty editable. The add/edit form has a ✕ close icon at the top. New supplier-invoice items of unknown category ('other') get their accessory type chosen in the item popup (brand and model from the invoice description, editable; HSN fixed).
 - **Purchase date and time** field (default now, typed `YYYY-MM-DD HH:mm`, "Now" button). Stored in `inventory.purchase_date`.
 - Shop combo (new stock saved under selected shop), list shows shop name, category, purchase date. Filters: shop ("All shops"), in stock/sold/all, type (All/Phones/each accessory type). Search by name/brand/colour/RAM/storage/subcategory/shop/IMEI/serial with a barcode scan icon. Edit, Delete, Clear. Duplicate IMEI (IMEI 1 or 2) blocked.
 - OCR box-label scan (ML Kit, offline) fills brand, model, colour, RAM, MRP (`src/ocrParse.js`). Scanner has torch, tap-to-focus, "Close scanner" button.
@@ -29,8 +29,10 @@ Paste this file into the project root as `CLAUDE.md` so Claude in VS Code has fu
 **Billing (`BillingScreen`):** shop combo, buyer by 10-digit mobile (repeat-buyer autofill), search/scan items, phone lines qty 1, accessory lines have -/+ qty limited to stock, editable price, discount % or Rs (spread proportionally across lines), payment mode (Cash/UPI/Card/Finance), IGST toggle. Blocks save if shop has no GSTIN or any line price is 0.
 
 **Invoices (`InvoicesScreen`):** switch **Customer invoices | Supplier invoices**.
-- Customer: list, Print, Share PDF (A4 GST invoice).
+- Customer: 3 levels. **List** (search by invoice no/customer/shop, shop filter, date filter, sort; card shows invoice no, shop, customer, date, payment mode, amount) → **InvoiceDetailScreen** (shop, date, payment mode, customer, each sold item as its own row with qty/rate/amount, total; header: PDF, Share, ⋮ Print) → **InvoicePdfScreen** (the A4 invoice HTML in a WebView via react-native-webview; header: Download via Android Save-as, Share). Phone back button: PDF → details → list.
 - Supplier (`PurchaseScreen`): **purchase date is the main date**. Supplier identified by GSTIN (unique; known supplier autofills). Fields: supplier invoice no, optional IRN, optional printed total (must match computed total within Rs. 1). Lines: Phone (IMEI 1 = the "Batch" value on supplier invoices) or Accessory, HSN, GST %, rate incl. tax, optional selling price. CGST+SGST vs IGST decided by comparing first two digits of supplier and shop GSTIN. Duplicate (supplier, invoice no) and duplicate IMEI blocked. Saving inserts stock rows (cost = rate incl. tax, price = optional selling price or 0, purchase_date = invoice purchase date) plus `purchase_lines`.
+
+**Stock transfer (`TransfersScreen` history, `NewTransferScreen` 3 steps Shops → Products → Review + success, `TransferDetailScreen`):** menu and Home item "Stock transfer". From/To shop (never the same) and date; only the From shop's in-stock items; phones/TVs ticked per IMEI/serial (or −/+), accessories −/+ up to available (oldest stock line first). `createTransfer` in `src/db.js` runs in ONE transaction and re-checks stock (double tap = one transfer): a whole line changes `shop_id`; part of an accessory line lowers the source qty and tops up the same item in the other shop (or adds a copy). Number `ST/FY/0001`, one series for all shops. No delete: "Reverse transfer" makes a new transfer back (original becomes 'reversed'); a copy made by a transfer merges back into the original line. Tables `transfers`, `transfer_lines`.
 
 **Shop (`ShopScreen`):** GSTIN **mandatory, valid 15-char format, unique across shops**; state code auto-filled from GSTIN; "Use this shop for billing" requires a saved GSTIN.
 
@@ -47,7 +49,7 @@ Paste this file into the project root as `CLAUDE.md` so Claude in VS Code has fu
 
 ## 5. Key files (React Native)
 `App.js` (navigator), `src/db.js` (schema, `createInvoice`, `createPurchase`), `src/invoice.js` (calc, HTML invoice, print/share), `src/ui.js` (Field, DateTimeField, Btn, Chip, Segmented, Dropdown, ScanIconButton, Card), `src/Menu.js`, `src/catalog.js` (RAM/storage/sub-category lists), `src/dt.js` (date helpers), `src/Scanner.js`, `src/OcrScanner.js`, `src/ocrParse.js`, `src/ShopPicker.js`, `src/useShop.js`, `src/screens/*`, `scripts/gradle.js`, `android/gradle.properties` (VisionCamera code scanner on, frame processors off).
-Libraries: op-sqlite, react-native-vision-camera 4.7.3, @react-native-ml-kit/text-recognition, react-native-print / html-to-pdf / share, react-navigation v6 (native + bottom-tabs), react-native-screens, safe-area-context. `.npmrc` has `legacy-peer-deps=true`.
+Libraries: op-sqlite, react-native-vision-camera 4.7.3, @react-native-ml-kit/text-recognition, react-native-print / html-to-pdf / share, react-native-webview (invoice PDF view), react-navigation v6 (native + bottom-tabs), react-native-screens, safe-area-context. `.npmrc` has `legacy-peer-deps=true`.
 
 ## 6. Build and run (Windows)
 - Keep the project in a **short path** (e.g. `E:\ShopBill`) to avoid long-path codegen errors; use `npm ci`/`npm install`.
@@ -71,3 +73,10 @@ Amar Communications Oppo (GSTIN 33BYFPN4517H1ZI) to Sree Velan Mobiles (33BZOPB2
 
 ## 10. Style notes for working with Yamuna
 Plain-language replies; she wants a **flowchart first** for new features, then the code, changes made in the existing project (not a new one), delivered as a zip she can drop into VS Code. Shop uses A4 printer. Windows PC.
+
+## 11. UI colour scheme (use on every new or redesigned screen)
+- **Section headers** (collapsible): background **#E2F1EB** (RGB 226, 241, 235); title dark navy `#14213D`; icon, pencil and chevron dark green `#0E5A3C`.
+- **All buttons: #0A8F78**: filled buttons, outline buttons (border + text), selected tabs/segments and chips. Set once as `C.btn` in `src/ui.js`.
+- **Totals / amounts to highlight:** green text `#1B7A3E` on `#DDF3E2`; info banners and strips `#E6F4EA`.
+- **Icons:** pencil ✎ for edit and a red outline trash (`TrashIcon` in `src/ImportGroup.js`) for delete, no circles around icons; delete always asks Yes/No.
+- **Reuse** `GSection`, `Tile`, `Badge` and the `G` colours from `src/InvoiceUI.js`, and `Btn` from `src/ui.js`, instead of new colours.

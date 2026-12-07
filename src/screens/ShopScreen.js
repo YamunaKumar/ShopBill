@@ -3,6 +3,7 @@ import { ScrollView, Text, TouchableOpacity, Alert, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { db } from '../db';
 import { Btn, Card, Field, H, s, C } from '../ui';
+import { gstinValid } from '../invoiceParse';
 
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/;
 
@@ -23,7 +24,9 @@ export default function ShopScreen({ onChanged }) {
     const g = (f.gstin || '').toUpperCase().trim();
     if (!f.name.trim()) return Alert.alert('Shop name is required');
     if (!g) return Alert.alert('GST number is required', 'Every shop must have its own GST number (GSTIN).');
-    if (!GSTIN.test(g)) return Alert.alert('Check the GST number', 'It should be 15 characters, like 33ABCDE1234F1Z5.');
+    if (!GSTIN.test(g)) return Alert.alert('Check the GST number', 'It should be 15 characters, like 33ABCDE1234F1Z7.');
+    // the last character of a GSTIN is a check digit: a typing mistake almost always breaks it
+    if (!gstinValid(g)) return Alert.alert('Check the GST number', `${g} is not a valid GSTIN: one of the characters is wrong (the last one is a check digit). Copy it again from your GST certificate.`);
     const d = await db();
     const same = await d.getFirstAsync('SELECT name FROM shops WHERE gstin=? AND id<>?', [g, f.id]);
     if (same) return Alert.alert('GST number already used', `"${same.name}" already has this GST number. Each shop needs a different one.`);
@@ -51,7 +54,7 @@ export default function ShopScreen({ onChanged }) {
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginBottom: 8 }}>
         {shops.map(x => (
           <TouchableOpacity key={x.id} onPress={() => setF(x)}
-            style={[s.chip, f.id === x.id && { borderColor: C.main, borderWidth: 2 }, { marginBottom: 8 }]}>
+            style={[s.chip, f.id === x.id && { borderColor: C.btn, borderWidth: 2 }, { marginBottom: 8 }]}>
             <Text style={{ color: C.ink }}>{x.name}{x.active ? '  (billing now)' : ''}</Text>
           </TouchableOpacity>
         ))}

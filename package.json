@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@op-engineering/op-sqlite": "11.4.9",
+    "@react-native-documents/picker": "^10.1.7",
     "@react-native-ml-kit/text-recognition": "^2.0.0",
     "@react-navigation/bottom-tabs": "^6.6.1",
     "@react-navigation/native": "^6.1.18",
@@ -21,7 +22,8 @@
     "react-native-safe-area-context": "4.12.0",
     "react-native-screens": "~4.4.0",
     "react-native-share": "^12.0.3",
-    "react-native-vision-camera": "4.7.3"
+    "react-native-vision-camera": "4.7.3",
+    "react-native-webview": "^13.12.5"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",

@@ -1,42 +1,242 @@
-import React, { useEffect, useState } from 'react';
-import { StatusBar } from 'react-native';
-import { NavigationContainer } from '@react-navigation/native';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { activeShop } from './src/db';
-import { C } from './src/ui';
-import { MenuButton } from './src/Menu';
-import HomeScreen from './src/screens/HomeScreen';
+import React, {useEffect, useState} from 'react';
+import {Alert, Modal, StatusBar, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
+import {NavigationContainer} from '@react-navigation/native';
+import {createBottomTabNavigator} from '@react-navigation/bottom-tabs';
+import {activeShop} from './src/db';
+import {C} from './src/ui';
 import BillingScreen from './src/screens/BillingScreen';
 import InventoryScreen from './src/screens/InventoryScreen';
 import CustomersScreen from './src/screens/CustomersScreen';
 import InvoicesScreen from './src/screens/InvoicesScreen';
 import ShopScreen from './src/screens/ShopScreen';
+import ProductsScreen from './src/screens/ProductsScreen';
+import PurchaseDetailScreen from './src/screens/PurchaseDetailScreen';
+import ProductDetailScreen from './src/screens/ProductDetailScreen';
+import HomeScreen from './src/screens/HomeScreen';
+import InvoiceDetailScreen from './src/screens/InvoiceDetailScreen';
+import InvoicePdfScreen from './src/screens/InvoicePdfScreen';
+import TransfersScreen from './src/screens/TransfersScreen';
+import NewTransferScreen from './src/screens/NewTransferScreen';
+import TransferDetailScreen from './src/screens/TransferDetailScreen';
+import {DownloadIcon, PdfIcon, ShareIcon} from './src/Icons';
+import {downloadInvoicePdf, printInvoice, shareInvoicePdf} from './src/invoice';
+import {MenuButton} from './src/Menu';
 
-// Bottom-tab navigator with the tab bar hidden: screens are reached from the
-// hamburger menu (top left) or the Home page shortcuts. No extra native deps.
 const Tab = createBottomTabNavigator();
+
+// Header options live outside App so React does not see a "new" header
+// component on every render (react/no-unstable-nested-components).
+const screenOptions = ({navigation, route}) => ({
+  tabBarStyle: {display: 'none'}, // navigation is the menu (top left) and the Home page
+  headerStyle: {backgroundColor: '#E2F1EB'}, // the header colour of the UI scheme (CLAUDE.md section 11)
+  headerTitleStyle: {color: C.ink},
+  headerLeft: () => <MenuButton navigation={navigation} current={route.name} />,
+});
+
+const BackToInvoices = ({navigation}) => (
+  <TouchableOpacity
+    onPress={() => navigation.navigate('Invoices')}
+    style={st.back}>
+    <Text style={st.backText}>{'‹ Back'}</Text>
+  </TouchableOpacity>
+);
+
+const purchaseDetailOptions = ({navigation}) => ({
+  title: 'Supplier invoice',
+  headerLeft: () => <BackToInvoices navigation={navigation} />,
+});
+
+const BackToProducts = ({navigation}) => (
+  <TouchableOpacity
+    onPress={() => navigation.navigate('Products')}
+    style={st.back}>
+    <Text style={st.backText}>{'‹ Back'}</Text>
+  </TouchableOpacity>
+);
+
+// Stock: a + at the top right opens the form to add new stock
+const AddStock = ({navigation}) => (
+  <TouchableOpacity
+    onPress={() => navigation.navigate('Stock', {add: Date.now()})}
+    accessibilityLabel="Add new stock"
+    style={st.add}>
+    <Text style={st.addText}>+</Text>
+  </TouchableOpacity>
+);
+
+// Customer invoice details and its PDF view: a back arrow, the invoice number, and the actions at the right
+const BackArrow = ({onPress}) => (
+  <TouchableOpacity onPress={onPress} accessibilityLabel="Back" style={st.back}>
+    <Text style={st.arrow}>{'←'}<Text style={st.backWord}> Back</Text></Text>
+  </TouchableOpacity>
+);
+const fail = e => Alert.alert('Invoice PDF', String((e && e.message) || e));
+const share = id => shareInvoicePdf(id).catch(fail);
+
+// ⋮ on the invoice details: Print (A4 printer)
+const MoreMenu = ({id}) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <View>
+      <TouchableOpacity onPress={() => setOpen(true)} accessibilityLabel="More options" style={st.act}>
+        {[0, 1, 2].map(i => <View key={i} style={st.dot} />)}
+      </TouchableOpacity>
+      <Modal transparent visible={open} animationType="fade" onRequestClose={() => setOpen(false)}>
+        <TouchableOpacity activeOpacity={1} onPress={() => setOpen(false)} style={st.menuBack}>
+          <View style={st.menu}>
+            <TouchableOpacity
+              onPress={() => { setOpen(false); printInvoice(id).catch(fail); }}
+              style={st.menuItem}>
+              <Text style={st.menuText}>Print invoice</Text>
+            </TouchableOpacity>
+          </View>
+        </TouchableOpacity>
+      </Modal>
+    </View>
+  );
+};
+
+const InvoiceActions = ({navigation, route}) => (
+  <View style={st.actions}>
+    <TouchableOpacity onPress={() => navigation.navigate('InvoicePdf', route.params)} accessibilityLabel="Open PDF" style={st.act}>
+      <PdfIcon />
+    </TouchableOpacity>
+    <TouchableOpacity onPress={() => share(route.params?.id)} accessibilityLabel="Share invoice" style={st.act}>
+      <ShareIcon />
+    </TouchableOpacity>
+    <MoreMenu id={route.params?.id} />
+  </View>
+);
+const invoiceDetailOptions = ({navigation, route}) => ({
+  title: route.params?.number || 'Invoice',
+  headerLeft: () => <BackArrow onPress={() => navigation.navigate('Invoices')} />,
+  headerRight: () => <InvoiceActions navigation={navigation} route={route} />,
+});
+
+const PdfActions = ({route}) => (
+  <View style={st.actions}>
+    <TouchableOpacity
+      onPress={() => downloadInvoicePdf(route.params?.id).then(ok => ok && Alert.alert('Download', 'Invoice PDF saved.')).catch(fail)}
+      accessibilityLabel="Download PDF" style={st.act}>
+      <DownloadIcon />
+    </TouchableOpacity>
+    <TouchableOpacity onPress={() => share(route.params?.id)} accessibilityLabel="Share PDF" style={st.act}>
+      <ShareIcon />
+    </TouchableOpacity>
+  </View>
+);
+const invoicePdfOptions = ({navigation, route}) => ({
+  title: `${route.params?.number || 'Invoice'}.pdf`,
+  headerLeft: () => <BackArrow onPress={() => navigation.navigate('InvoiceDetail', route.params)} />,
+  headerRight: () => <PdfActions route={route} />,
+});
+
+const stockOptions = ({navigation}) => ({
+  headerRight: () => <AddStock navigation={navigation} />,
+});
+
+// Stock transfer: the new-transfer form and one transfer's details go back to the history
+const newTransferOptions = ({navigation}) => ({
+  title: 'New Stock Transfer',
+  headerLeft: () => <BackArrow onPress={() => navigation.navigate('Transfers')} />,
+});
+const transferDetailOptions = ({navigation, route}) => ({
+  title: route.params?.number || 'Stock transfer',
+  headerLeft: () => <BackArrow onPress={() => navigation.navigate('Transfers')} />,
+});
+
+const productDetailOptions = ({navigation}) => ({
+  title: 'Product',
+  headerLeft: () => <BackToProducts navigation={navigation} />,
+});
 
 export default function App() {
   const [start, setStart] = useState(null);
-  useEffect(() => { activeShop().then(sh => setStart(sh && sh.gstin ? 'Home' : 'Shop')); }, []); // no GSTIN yet: open Shop setup
-  if (!start) return null;
+  // The app always opens on Home.
+  useEffect(() => {
+    activeShop().finally(() => setStart('Home'));
+  }, []);
+  if (!start) {
+    return null;
+  }
   return (
     <NavigationContainer>
       <StatusBar barStyle="dark-content" backgroundColor="#F1F3F2" />
-      <Tab.Navigator initialRouteName={start} backBehavior="history"
-        screenOptions={({ navigation, route }) => ({
-          tabBarStyle: { display: 'none' },
-          headerStyle: { backgroundColor: C.bg },
-          headerTitleStyle: { color: C.ink },
-          headerLeft: () => <MenuButton navigation={navigation} current={route.name} currentType={route.params?.type} />,
-        })}>
-        <Tab.Screen name="Home" component={HomeScreen} options={{ title: 'ShopBill' }} />
-        <Tab.Screen name="Bill" component={BillingScreen} options={{ title: 'New bill' }} />
-        <Tab.Screen name="Stock" component={InventoryScreen} />
+      <Tab.Navigator
+        initialRouteName={start}
+        backBehavior="initialRoute"
+        screenOptions={screenOptions}>
+        <Tab.Screen
+          name="Home"
+          component={HomeScreen}
+          options={{title: 'ShopBill'}}
+        />
+        <Tab.Screen
+          name="Bill"
+          component={BillingScreen}
+          options={{title: 'New bill'}}
+        />
+        <Tab.Screen
+          name="Stock"
+          component={InventoryScreen}
+          options={stockOptions}
+        />
+        <Tab.Screen
+          name="Transfers"
+          component={TransfersScreen}
+          options={{title: 'Stock Transfer'}}
+        />
+        <Tab.Screen
+          name="NewTransfer"
+          component={NewTransferScreen}
+          options={newTransferOptions}
+        />
+        <Tab.Screen
+          name="TransferDetail"
+          component={TransferDetailScreen}
+          options={transferDetailOptions}
+        />
+        <Tab.Screen name="Products" component={ProductsScreen} />
         <Tab.Screen name="Buyers" component={CustomersScreen} />
         <Tab.Screen name="Invoices" component={InvoicesScreen} />
         <Tab.Screen name="Shop" component={ShopScreen} />
+        <Tab.Screen
+          name="PurchaseDetail"
+          component={PurchaseDetailScreen}
+          options={purchaseDetailOptions}
+        />
+        <Tab.Screen
+          name="InvoiceDetail"
+          component={InvoiceDetailScreen}
+          options={invoiceDetailOptions}
+        />
+        <Tab.Screen
+          name="InvoicePdf"
+          component={InvoicePdfScreen}
+          options={invoicePdfOptions}
+        />
+        <Tab.Screen
+          name="ProductDetail"
+          component={ProductDetailScreen}
+          options={productDetailOptions}
+        />
       </Tab.Navigator>
     </NavigationContainer>
   );
 }
+
+const st = StyleSheet.create({
+  back: {paddingHorizontal: 16, paddingVertical: 10},
+  backText: {color: C.main, fontSize: 16, fontWeight: '600'},
+  add: {paddingHorizontal: 18, paddingVertical: 4},
+  addText: {color: C.btn, fontSize: 32, lineHeight: 36},
+  arrow: {color: C.ink, fontSize: 24, lineHeight: 30},
+  backWord: {fontSize: 16, fontWeight: '600'},
+  actions: {flexDirection: 'row', alignItems: 'center', paddingRight: 6},
+  act: {paddingHorizontal: 10, paddingVertical: 6, alignItems: 'center'},
+  dot: {width: 5, height: 5, borderRadius: 3, backgroundColor: C.ink, marginVertical: 2},
+  menuBack: {flex: 1, backgroundColor: 'rgba(0,0,0,0.15)', alignItems: 'flex-end'},
+  menu: {marginTop: 56, marginRight: 10, backgroundColor: '#fff', borderRadius: 8, elevation: 6, minWidth: 180},
+  menuItem: {paddingVertical: 14, paddingHorizontal: 18},
+  menuText: {fontSize: 16, color: C.ink},
+});
