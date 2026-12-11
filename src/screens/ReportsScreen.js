@@ -10,6 +10,7 @@ import { printReport, saveCsv } from '../reportExport';
 import PieChart from '../PieChart';
 import BarChart from '../BarChart';
 import { money } from '../invoice';
+import { isStaff } from '../sync';
 
 // header icons: a small pie (switch to the chart) and a small table (switch to the table), drawn with Views
 const PieIcon = () => (
@@ -47,6 +48,7 @@ export default function ReportsScreen() {
   const [pieMode, setPieMode] = useState({}); // section title -> the pie's switch (e.g. 'stock' | 'sold')
   const { width } = useWindowDimensions();
   const wide = width >= 720;
+  const staff = isStaff(); // reports are for the owner only
 
   useFocusEffect(useCallback(() => {
     allShops().then(setShops).catch(() => {});
@@ -77,6 +79,7 @@ export default function ReportsScreen() {
     try { await saveCsv(reportCsv(data, shopName), fileName); } catch (e) { Alert.alert('Could not save the Excel file', String((e && e.message) || e)); }
   };
 
+  if (staff) return <View style={s.screen}><Text style={s.mute}>Reports are only for the shop owner.</Text></View>;
   return (
     <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
       {/* which report */}

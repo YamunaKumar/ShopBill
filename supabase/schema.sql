@@ -74,9 +74,10 @@ $$ select role from members where user_id = auth.uid() $$;
 create or replace function public.my_shop() returns text language sql stable security definer set search_path = public as
 $$ select shop_uid from members where user_id = auth.uid() $$;
 
--- tables staff never see or change (supplier invoices and purchase prices)
+-- tables staff never see or change. Since 2026-12-11 staff may type supplier invoices by hand for their own shop
+-- (purchases, purchase_lines, suppliers are no longer owner-only; the app shows the saved list to owners only).
 create or replace function public.owner_only(t text) returns boolean language sql immutable as
-$$ select t in ('purchases', 'purchase_lines', 'suppliers', 'fees') $$;
+$$ select t in ('fees') $$;
 
 -- first sign-in (e-mail or mobile OTP): join the account as owner or staff if invited, else become the owner of a new account.
 -- Also keeps the member's e-mail / mobile up to date (a mobile linked later to an e-mail account). Returns the membership.
@@ -190,13 +191,14 @@ drop policy if exists invites_owner on public.invites;
 create policy invites_owner on public.invites for all using (org_id = my_org() and my_role() = 'owner')
   with check (org_id = my_org() and my_role() = 'owner');
 
--- read: the owner everything; staff everything except supplier invoices, and bills only of their own shop
+-- read: the owner everything; staff bills and supplier invoices only of their own shop, the rest (shops, stock,
+-- customers, suppliers ...) of the whole account
 drop policy if exists rows_read on public.sync_rows;
 create policy rows_read on public.sync_rows for select using (
   org_id = my_org() and (
     my_role() = 'owner'
     or (not owner_only(tbl)
-        and (tbl not in ('invoices', 'invoice_lines') or shop_uid = my_shop()))));
+        and (tbl not in ('invoices', 'invoice_lines', 'purchases', 'purchase_lines') or shop_uid = my_shop()))));
 
 -- add: the owner anything; staff only rows of their shop (or rows of no shop: customers, products ...), never a delete
 drop policy if exists rows_add on public.sync_rows;

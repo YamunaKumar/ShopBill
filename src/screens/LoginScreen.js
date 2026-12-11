@@ -2,18 +2,20 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { G } from '../InvoiceUI';
 import { Btn, Field, s as ui, C } from '../ui';
-import { lastEmail, lastPhone, sendOtp, signIn, syncNow, verifyOtp } from '../sync';
+import { lastEmail, lastPhone, sendOtp, signIn, signUp, syncNow, verifyOtp } from '../sync';
 
 // Login: mobile number -> OTP (SMS) -> signed in. "Sign in with e-mail" stays as a backup.
 // After signing in, the shop's data comes down from the cloud before the app opens (onDone).
 const WAIT = 30; // seconds before "Resend OTP"
 
 export default function LoginScreen({ onDone }) {
-  const [mode, setMode] = useState('phone'); // phone | otp | email
+  const [mode, setMode] = useState('phone'); // phone | otp | email | signup
   const [mobile, setMobile] = useState('');
   const [otp, setOtp] = useState('');
   const [email, setEmail] = useState('');
   const [pw, setPw] = useState('');
+  const [pw2, setPw2] = useState('');      // Create account: the password again
+  const [info, setInfo] = useState('');    // a note in green (e.g. "check your e-mail")
   const [busy, setBusy] = useState('');     // what is happening now (shown with a spinner)
   const [err, setErr] = useState('');
   const [left, setLeft] = useState(0);      // seconds until Resend
@@ -31,7 +33,7 @@ export default function LoginScreen({ onDone }) {
     tick.current = setInterval(() => setLeft(s => { if (s <= 1) { clearInterval(tick.current); return 0; } return s - 1; }), 1000);
   };
   const run = async (what, fn) => {
-    setErr(''); setBusy(what);
+    setErr(''); setInfo(''); setBusy(what);
     try { await fn(); } catch (e) { setErr(String((e && e.message) || e)); } finally { setBusy(''); }
   };
   const finish = async () => { setBusy('Getting your shop data...'); await syncNow(); onDone(); };
@@ -50,6 +52,23 @@ export default function LoginScreen({ onDone }) {
   const emailIn = () => run('Signing in...', async () => {
     if (!email.trim() || !pw) throw new Error('Enter the e-mail and password.');
     await signIn(email, pw);
+    await finish();
+  });
+  // Create account (2026-12-11): staff register themselves with the e-mail the owner added under Cloud sync ->
+  // Owners and staff; on the first sign-in the invite makes them staff of that shop. Without an invite the new
+  // login becomes the owner of a new, empty shop account.
+  const create = () => run('Creating your account...', async () => {
+    const e = email.trim();
+    if (!/^\S+@\S+\.\S+$/.test(e)) throw new Error('Enter a valid e-mail.');
+    if (pw.length < 6) throw new Error('The password needs at least 6 characters.');
+    if (pw !== pw2) throw new Error('The two passwords are not the same.');
+    const signedIn = await signUp(e, pw);
+    if (!signedIn) { // Supabase "Confirm email" is on: they open the link in the e-mail first
+      setMode('email'); setPw2('');
+      setInfo(`Account created. Open the link in the e-mail sent to ${e}, then come back and tap Sign in.`);
+      return;
+    }
+    await signIn(e, pw);
     await finish();
   });
 
@@ -99,6 +118,23 @@ export default function LoginScreen({ onDone }) {
                 <Field label="E-mail" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
                 <Field label="Password" value={pw} onChangeText={setPw} secureTextEntry onSubmitEditing={emailIn} />
                 <Btn title="Sign in" onPress={emailIn} disabled={!!busy} />
+                <TouchableOpacity onPress={() => { setMode('signup'); setErr(''); setInfo(''); setPw2(''); }} style={{ marginTop: 14, alignSelf: 'center' }}>
+                  <Text style={st.link}>New here? Create account</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {mode === 'signup' && (
+              <View>
+                <Text style={st.title}>Create account</Text>
+                <Text style={[st.note, { marginBottom: 10 }]}>Staff: use the e-mail your shop owner added for you. You then sign in to that shop.</Text>
+                <Field label="E-mail" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
+                <Field label="Password (at least 6 characters)" value={pw} onChangeText={setPw} secureTextEntry />
+                <Field label="Password again" value={pw2} onChangeText={setPw2} secureTextEntry onSubmitEditing={create} />
+                <Btn title="Create account" onPress={create} disabled={!!busy} />
+                <TouchableOpacity onPress={() => { setMode('email'); setErr(''); setInfo(''); }} style={{ marginTop: 14, alignSelf: 'center' }}>
+                  <Text style={st.link}>I already have an account: Sign in</Text>
+                </TouchableOpacity>
               </View>
             )}
 
@@ -106,9 +142,10 @@ export default function LoginScreen({ onDone }) {
               <View style={st.busy}><ActivityIndicator color={C.btn} /><Text style={st.busyT}>{busy}</Text></View>
             )}
             {!!err && <Text style={st.err}>{err}</Text>}
+            {!!info && <Text style={st.info}>{info}</Text>}
 
-            <TouchableOpacity onPress={() => { setMode(mode === 'email' ? 'phone' : 'email'); setErr(''); }} style={{ marginTop: 18, alignSelf: 'center' }}>
-              <Text style={st.link}>{mode === 'email' ? 'Login with mobile number instead' : 'Sign in with e-mail instead'}</Text>
+            <TouchableOpacity onPress={() => { setMode(mode === 'email' || mode === 'signup' ? 'phone' : 'email'); setErr(''); setInfo(''); }} style={{ marginTop: 18, alignSelf: 'center' }}>
+              <Text style={st.link}>{mode === 'email' || mode === 'signup' ? 'Login with mobile number instead' : 'Sign in with e-mail instead'}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -135,4 +172,5 @@ const st = StyleSheet.create({
   busy: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 14 },
   busyT: { color: G.mute, marginLeft: 8 },
   err: { color: C.warn, marginTop: 12, textAlign: 'center' },
+  info: { color: G.green, backgroundColor: '#E6F4EA', borderRadius: 8, padding: 10, marginTop: 12, textAlign: 'center' },
 });

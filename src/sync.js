@@ -19,6 +19,13 @@ const setStatus = p => { status = { ...status, ...p }; listeners.forEach(f => f(
 export const onSyncStatus = f => { listeners.add(f); f(status); return () => listeners.delete(f); };
 export const syncStatus = () => status;
 export const currentMember = () => member;
+export const isStaff = () => !!member && member.role === 'staff';
+// on start: the membership saved at the last sign-in, so screens know owner / staff before the first sync
+export async function restoreMember() {
+  if (member) return member;
+  try { const v = await kvGet(await db(), 'cloud_member'); if (v) member = JSON.parse(v); } catch (e) { /* none saved */ }
+  return member;
+}
 
 // the session lives in SQLite (no extra storage library)
 const storage = {

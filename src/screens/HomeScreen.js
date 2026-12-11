@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { isStaff } from '../sync';
 import { useFocusEffect } from '@react-navigation/native';
 import { db, activeShop } from '../db';
 import { money } from '../invoice';
@@ -68,7 +69,7 @@ export default function HomeScreen({ navigation }) {
       )}
 
       <View style={st.grid}>
-        {TILES.map(([name, title, line, icon, accent, soft, params]) => (
+        {TILES.filter(([name]) => !(isStaff() && name === 'Reports')).map(([name, title, line, icon, accent, soft, params]) => (
           <TouchableOpacity key={title} activeOpacity={0.85} onPress={() => navigation.navigate(name, params)}
             style={[st.tile, { borderLeftColor: accent }, twoCols ? st.half : st.full]} accessibilityLabel={title}>
             <View style={[st.tileIcon, { backgroundColor: soft }]}><Text style={st.tileEmoji}>{icon}</Text></View>

@@ -1,7 +1,9 @@
 import React, { useCallback, useState } from 'react';
 import { ScrollView, Text, TouchableOpacity, Alert, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { db } from '../db';
+import { db, deleteShop } from '../db';
+import { currentMember } from '../sync';
+import { TrashIcon } from '../ImportGroup';
 import { Btn, Card, Field, H, s, C } from '../ui';
 import { gstinValid } from '../invoiceParse';
 
@@ -47,6 +49,16 @@ export default function ShopScreen({ onChanged }) {
     await load(); setF((await d.getFirstAsync('SELECT * FROM shops WHERE id=?', [r.lastInsertRowId])));
   };
 
+  // red trash on the shop's card: asks Yes/No; db.js refuses a shop that still has stock, bills, supplier invoices or transfers
+  const askDelete = () => Alert.alert('Delete shop?', `"${f.name}" will be deleted, on every device. This cannot be undone.`, [
+    { text: 'No', style: 'cancel' },
+    { text: 'Yes', style: 'destructive', onPress: async () => {
+      try { await deleteShop(f.id); setF(null); await load(); onChanged?.(); Alert.alert('Shop deleted'); }
+      catch (e) { Alert.alert('Cannot delete this shop', String((e && e.message) || e)); }
+    } },
+  ]);
+  const canDelete = currentMember()?.role !== 'staff' && shops.length > 1;
+
   if (!f) return null;
   return (
     <ScrollView style={s.screen} keyboardShouldPersistTaps="handled">
@@ -60,6 +72,14 @@ export default function ShopScreen({ onChanged }) {
         ))}
       </View>
       <Card>
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
+          <Text style={{ flex: 1, fontSize: 17, fontWeight: '800', color: C.ink }} numberOfLines={1}>{f.name || 'Shop'}</Text>
+          {canDelete && (
+            <TouchableOpacity onPress={askDelete} hitSlop={10} accessibilityLabel="Delete shop">
+              <TrashIcon color={C.warn} size={22} />
+            </TouchableOpacity>
+          )}
+        </View>
         <Field label="Shop name" value={f.name} onChangeText={set('name')} />
         <Field label="Address" value={f.address} onChangeText={set('address')} multiline />
         <Field label="Phone / email" value={f.phone} onChangeText={set('phone')} />

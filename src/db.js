@@ -484,6 +484,36 @@ export async function createTransfer({ fromShop, toShop, date, remarks, items, r
   return { id, number };
 }
 
+// Delete a shop (Yamuna, 2026-12-11; owner only). Only a shop with nothing in it: no stock, bills, supplier invoices
+// or transfers (otherwise those would lose their shop; move the stock to another shop first). The last shop
+// cannot go. If it was the billing shop, the first remaining shop with a GST number becomes the billing shop.
+export async function deleteShop(id) {
+  const d = await db();
+  const n = async (sql, args) => (await d.getFirstAsync(sql, args)).n;
+  if ((await n('SELECT COUNT(*) n FROM shops')) <= 1) throw new Error('This is your only shop, so it cannot be deleted.');
+  const used = [
+    [await n("SELECT COALESCE(SUM(qty), 0) n FROM inventory WHERE shop_id=? AND status='in_stock' AND qty > 0", [id]), 'item(s) in stock'],
+    [await n('SELECT COUNT(*) n FROM invoices WHERE shop_id=?', [id]), 'customer bill(s)'],
+    // its items sold on another shop's bill
+    [await n('SELECT COUNT(*) n FROM inventory i WHERE i.shop_id=? AND EXISTS (SELECT 1 FROM invoice_lines l WHERE l.inventory_id = i.id)', [id]), 'sold item(s) on bills'],
+    [await n('SELECT COUNT(*) n FROM purchases WHERE shop_id=?', [id]), 'supplier invoice(s)'],
+    [await n('SELECT COUNT(*) n FROM transfers WHERE from_shop=? OR to_shop=?', [id, id]), 'stock transfer(s)'],
+  ].filter(([c]) => c > 0);
+  if (used.length) {
+    throw new Error(`This shop still has ${used.map(([c, w]) => `${c} ${w}`).join(', ')}. Only an empty shop can be deleted: move its stock to another shop with Stock transfer first.`);
+  }
+  const was = await d.getFirstAsync('SELECT active FROM shops WHERE id=?', [id]);
+  await d.withTransactionAsync(async () => {
+    await d.runAsync('DELETE FROM inventory WHERE shop_id=?', [id]); // only empty lines (qty 0, on no bill) can be left here
+    await d.runAsync('DELETE FROM shops WHERE id=?', [id]);
+    if (was && was.active) {
+      const next = await d.getFirstAsync("SELECT id FROM shops WHERE COALESCE(gstin, '') <> '' ORDER BY id") || await d.getFirstAsync('SELECT id FROM shops ORDER BY id');
+      if (next) await d.runAsync('UPDATE shops SET active=CASE WHEN id=? THEN 1 ELSE 0 END', [next.id]);
+    }
+  });
+  kickSync();
+}
+
 // Clear the whole stock transfer history (Yamuna, 2026-12-11; owner only). Only the history goes: every item stays in
 // the shop it is in now. Deletes sync to the cloud. The ST/FY/0001 numbers are not reused.
 export async function clearTransfers() {

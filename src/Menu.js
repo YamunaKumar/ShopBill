@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import { Alert, Modal, Text, TouchableOpacity, View } from 'react-native';
 import { C } from './ui';
-import { signOut } from './sync';
+import { isStaff, signOut } from './sync';
+
+// pages staff do not see (Yamuna, 2026-12-11)
+const OWNER_ONLY = ['Reports'];
 
 // Log out (last in the menu, 2026-12-11): asks Yes/No, then back to the login page (App.js listens to onSignedOut).
 // The data stays on this device; the next sign-in of the same account syncs it again.
@@ -26,7 +29,7 @@ export function MenuButton({ navigation, current, color = C.ink }) {
         <TouchableOpacity activeOpacity={1} onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', flexDirection: 'row' }}>
           <View style={{ width: 260, backgroundColor: '#fff', paddingTop: 50 }}>
             <Text style={{ fontSize: 20, fontWeight: '700', color: C.main, paddingHorizontal: 20, marginBottom: 12 }}>ShopBill</Text>
-            {MENU.map(([name, label]) => (
+            {MENU.filter(([name]) => !(isStaff() && OWNER_ONLY.includes(name))).map(([name, label]) => (
               <TouchableOpacity key={name} onPress={() => { setOpen(false); navigation.navigate(name); }}
                 style={{ paddingVertical: 14, paddingHorizontal: 20, backgroundColor: current === name ? C.mainSoft : '#fff' }}>
                 <Text style={{ fontSize: 16, color: C.ink, fontWeight: current === name ? '700' : '400' }}>{label}</Text>

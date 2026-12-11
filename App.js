@@ -21,7 +21,7 @@ import TransferDetailScreen from './src/screens/TransferDetailScreen';
 import {DownloadIcon, PdfIcon, ShareIcon} from './src/Icons';
 import {downloadInvoicePdf, printInvoice, shareInvoicePdf} from './src/invoice';
 import {MenuButton} from './src/Menu';
-import {hasSession, onSignedOut, startAutoSync} from './src/sync';
+import {hasSession, isStaff, onSignedOut, restoreMember, signOut, startAutoSync, syncNow} from './src/sync';
 import CloudScreen from './src/screens/CloudScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import GstSetupScreen from './src/screens/GstSetupScreen';
@@ -182,8 +182,39 @@ const productDetailOptions = ({navigation}) => ({
   headerLeft: () => <BackToProducts navigation={navigation} />,
 });
 
-// After login: a shop with a GSTIN on this device (own or from the cloud) -> the app, else the GSTIN set-up
-const stageAfterLogin = async () => ((await allShops()).some(x => x.gstin) ? 'app' : 'gst');
+// After login: a shop with a GSTIN on this device (own or from the cloud) -> the app, else the GSTIN set-up.
+// Staff never set up a shop: theirs comes from the owner's account; if it has not arrived -> 'staffwait'.
+const stageAfterLogin = async () => {
+  await restoreMember();
+  if ((await allShops()).some(x => x.gstin)) return 'app';
+  return isStaff() ? 'staffwait' : 'gst';
+};
+
+// Staff signed in, but the owner's shop data is not on this device yet (no internet, or not added as staff)
+function StaffWait({onDone}) {
+  const [busy, setBusy] = useState(false);
+  const retry = async () => {
+    setBusy(true);
+    try { await syncNow(); onDone(await stageAfterLogin()); } finally { setBusy(false); }
+  };
+  return (
+    <View style={st.waitPage}>
+      <View style={st.waitCard}>
+        <Text style={st.waitTitle}>Your shop has not arrived yet</Text>
+        <Text style={st.waitText}>
+          You are signed in as staff, but your shop's details have not come down from the cloud. Check the internet and tap Try again.
+          If it still does not come, ask the owner to check that your e-mail or mobile was added under Cloud sync, Owners and staff.
+        </Text>
+        <TouchableOpacity onPress={retry} disabled={busy} style={st.waitBtn}>
+          <Text style={st.waitBtnT}>{busy ? 'Checking...' : 'Try again'}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => signOut()} style={{marginTop: 14, alignSelf: 'center'}}>
+          <Text style={{color: C.warn, fontWeight: '700'}}>Log out</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
 
 export default function App() {
   // login (mobile OTP) -> gst (first time: shop GSTIN) -> app (opens on Home)
@@ -202,6 +233,9 @@ export default function App() {
   }
   if (stage === 'login') {
     return <LoginScreen onDone={() => stageAfterLogin().then(setStage)} />;
+  }
+  if (stage === 'staffwait') {
+    return <StaffWait onDone={setStage} />;
   }
   if (stage === 'gst') {
     return <GstSetupScreen onDone={() => setStage('app')} onSignedOut={() => setStage('login')} />;
@@ -279,6 +313,12 @@ export default function App() {
 }
 
 const st = StyleSheet.create({
+  waitPage: {flex: 1, backgroundColor: C.bg, justifyContent: 'center', alignItems: 'center', padding: 16},
+  waitCard: {width: '100%', maxWidth: 420, backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: C.line, padding: 18},
+  waitTitle: {fontSize: 18, fontWeight: '800', color: '#14213D', marginBottom: 8},
+  waitText: {color: C.mute, fontSize: 14, lineHeight: 20},
+  waitBtn: {backgroundColor: C.btn, borderRadius: 8, paddingVertical: 12, alignItems: 'center', marginTop: 16},
+  waitBtnT: {color: '#fff', fontWeight: '700', fontSize: 16},
   back: {paddingHorizontal: 16, paddingVertical: 10},
   backText: {color: C.main, fontSize: 16, fontWeight: '600'},
   add: {paddingHorizontal: 18, paddingVertical: 4},

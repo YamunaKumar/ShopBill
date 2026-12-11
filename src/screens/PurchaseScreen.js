@@ -13,6 +13,7 @@ import OcrScanner from '../OcrScanner';
 import ShopPicker from '../ShopPicker';
 import { pickPdf, readInvoiceRows, parseInvoiceRows } from '../pdfImport';
 import { useShop } from '../useShop';
+import { isStaff } from '../sync';
 import { Btn, Chip, DateTimeField, Field, Segmented, cleanAmount, s, C } from '../ui';
 
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/;
@@ -414,6 +415,15 @@ export default function PurchaseScreen() {
     finally { setSaving(false); }
   };
 
+  // staff (Yamuna, 2026-12-11): may type a supplier invoice by hand, but do not see the saved invoices or import PDFs
+  if (!adding && isStaff()) {
+    return (
+      <ScrollView keyboardShouldPersistTaps="handled">
+        <Btn title="New supplier invoice" onPress={() => setAdding(true)} style={{ marginBottom: 10 }} />
+        <Text style={s.mute}>Type the supplier invoice by hand. The items go into your shop's stock. Saved supplier invoices are seen by the owner only.</Text>
+      </ScrollView>
+    );
+  }
   if (!adding) {
     // Saved supplier invoices, newest first: each with its items (the same rows as "Items on this Invoice") and its total.
     // Tap an invoice or one of its items to open it in the same page as an imported invoice.

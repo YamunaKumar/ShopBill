@@ -63,3 +63,21 @@ Run query 1 again: his e-mail should no longer be next to any shop.
 
 Note: do NOT add him under Cloud sync -> Owners and staff -> Owner if each owner should keep separate
 shops and data. That option is only for a partner who shares the same shop data.
+
+## Staff login that was asked for a GSTIN (2026-12-11)
+
+A staff login that signed in BEFORE the owner added it (or with a different e-mail) became the owner of a
+new, empty account, so the app asked for a GSTIN. Check:
+```sql
+select email, phone, role, org_id, shop_uid, (org_id = user_id) as own_account from public.members;
+select email, role, shop_uid from public.invites;
+```
+Staff should show `role = staff` and the SAME org_id as the owner. If the staff e-mail shows `owner` with
+`own_account = true`, clear that empty account (put the staff e-mail in):
+```sql
+update public.sync_rows set deleted = true, server_at = clock_timestamp(), updated_at = now()
+where org_id = (select org_id from public.members where email = 'staff-email@example.com' and org_id = user_id)
+  and not deleted;
+delete from public.members where email = 'staff-email@example.com' and org_id = user_id;
+```
+Then: owner adds the e-mail as Staff in Cloud sync (if not in `invites` yet), staff logs out and signs in again.
