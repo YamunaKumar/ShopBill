@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { db } from '../db';
@@ -51,8 +51,11 @@ const InvoiceCard = React.memo(({ i, onOpen }) => (
   </TouchableOpacity>
 ));
 
-export default function InvoicesScreen({ navigation }) {
+export default function InvoicesScreen({ navigation, route }) {
   const [type, setType] = useState('customer');
+  // Home's "Supplier" tile opens this page on the supplier tab
+  const want = route?.params?.type;
+  useEffect(() => { if (want) { setType(want); navigation.setParams({ type: undefined }); } }, [want, navigation]);
   const [list, setList] = useState([]);
   const [q, setQ] = useState('');
   const [shop, setShop] = useState('all');

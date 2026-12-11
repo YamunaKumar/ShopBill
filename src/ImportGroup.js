@@ -5,7 +5,7 @@ import { luhnValid } from './invoiceParse';
 import { money } from './invoice';
 import Scanner from './Scanner';
 import SubcatChips from './SubcatChips';
-import { Btn, Card, Chip, Field, s, C } from './ui';
+import { Btn, Card, Chip, Field, cleanAmount, s, C } from './ui';
 
 // One product of the supplier invoice (same description + EAN on the PDF), opened from the item list and shown as ONE
 // item card:
@@ -241,7 +241,7 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
                     {readOnly ? <Text style={[s.input, st.box, st.fixed]}>{rupees(sell)}</Text> : <View style={[s.input, st.box, { flexDirection: 'row', alignItems: 'center', paddingVertical: 0 }]}>
                       <Text style={{ color: C.ink, fontSize: 15, marginRight: 6 }}>{'₹'}</Text>
                       <TextInput style={{ flex: 1, fontSize: 15, color: C.ink, paddingVertical: 8 }} value={sell} keyboardType="decimal-pad"
-                        onChangeText={v => { setSell(v.replace(/[^\d.]/g, '')); setDirty(true); }} />
+                        onChangeText={v => { setSell(cleanAmount(v)); setDirty(true); }} />
                     </View>}
                   </View>
                   <View style={[{ flex: 1 }, st.totalBox]}>

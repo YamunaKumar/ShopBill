@@ -135,6 +135,33 @@ const invoicePdfOptions = ({navigation, route}) => ({
   headerRight: () => <PdfActions route={route} />,
 });
 
+// Home: dark top bar with the ShopBill name and a round account button (opens Cloud sync / account)
+const HOME_BAR = '#343A40';
+const AccountButton = ({navigation}) => {
+  const [ini, setIni] = useState('');
+  useEffect(() => {
+    activeShop().then(sh => setIni(String(sh?.name || 'S').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join(''))).catch(() => {});
+  }, []);
+  return (
+    <TouchableOpacity onPress={() => navigation.navigate('Cloud')} accessibilityLabel="Account" style={st.avatarWrap}>
+      <View style={st.avatar}><Text style={st.avatarText}>{ini || 'S'}</Text></View>
+    </TouchableOpacity>
+  );
+};
+const HomeTitle = () => (
+  <View style={st.brand}>
+    <Text style={st.brandIcon}>🛍️</Text>
+    <Text style={st.brandText}>ShopBill</Text>
+  </View>
+);
+const homeOptions = ({navigation, route}) => ({
+  headerStyle: {backgroundColor: HOME_BAR},
+  headerTitle: HomeTitle,
+  headerTitleAlign: 'left',
+  headerLeft: () => <MenuButton navigation={navigation} current={route.name} color="#fff" />,
+  headerRight: () => <AccountButton navigation={navigation} />,
+});
+
 const stockOptions = ({navigation}) => ({
   headerRight: () => <AddStock navigation={navigation} />,
 });
@@ -188,7 +215,7 @@ export default function App() {
         <Tab.Screen
           name="Home"
           component={HomeScreen}
-          options={{title: 'ShopBill'}}
+          options={homeOptions}
         />
         <Tab.Screen
           name="Bill"
@@ -216,7 +243,7 @@ export default function App() {
           options={transferDetailOptions}
         />
         <Tab.Screen name="Products" component={ProductsScreen} />
-        <Tab.Screen name="Buyers" component={CustomersScreen} />
+        <Tab.Screen name="Buyers" component={CustomersScreen} options={{title: 'Customers'}} />
         <Tab.Screen name="Invoices" component={InvoicesScreen} />
         <Tab.Screen name="Shop" component={ShopScreen} />
         <Tab.Screen
@@ -263,4 +290,10 @@ const st = StyleSheet.create({
   menu: {marginTop: 56, marginRight: 10, backgroundColor: '#fff', borderRadius: 8, elevation: 6, minWidth: 180},
   menuItem: {paddingVertical: 14, paddingHorizontal: 18},
   menuText: {fontSize: 16, color: C.ink},
+  brand: {flexDirection: 'row', alignItems: 'center'},
+  brandIcon: {fontSize: 22, marginRight: 8},
+  brandText: {color: '#fff', fontSize: 22, fontWeight: '800'},
+  avatarWrap: {paddingHorizontal: 14, paddingVertical: 4},
+  avatar: {width: 38, height: 38, borderRadius: 19, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center'},
+  avatarText: {color: '#1F2937', fontSize: 15, fontWeight: '800'},
 });

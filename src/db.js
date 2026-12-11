@@ -1,7 +1,7 @@
 import { HSN_SEED, BRAND_SEED } from './seed';
 import { open } from '@op-engineering/op-sqlite';
 import { calc } from './invoice';
-import { isUnit } from './catalog';
+import { isUnit, isUnitItem } from './catalog';
 import { installSync } from './syncCore';
 import { cloudConfig, cloudNumber, kickSync, syncNow } from './sync';
 
@@ -185,6 +185,22 @@ export async function createInvoice({ shop: shopArg, customer, lines, discountTy
   return id;
 }
 
+// ---- IMEI 1 is unique: one phone = one IMEI. The model name is not unique (many phones share it). ----
+// The phone already saved with any of these IMEIs (IMEI 1 or 2), with its shop; null when none. exceptId: the item being edited.
+export async function findPhoneByImei(ids, exceptId = 0) {
+  const list = (ids || []).map(x => String(x || '').trim()).filter(Boolean);
+  if (!list.length) return null;
+  const ph = list.map(() => '?').join(',');
+  return (await db()).getFirstAsync(
+    `SELECT i.name, i.imei, i.imei2, i.status, s.name AS shop_name FROM inventory i LEFT JOIN shops s ON s.id=i.shop_id
+     WHERE (i.imei IN (${ph}) OR i.imei2 IN (${ph})) AND i.id <> ?`, [...list, ...list, exceptId || 0]);
+}
+// "Phone already added" message: model name, IMEI 1 (and 2), and where it is
+export function phoneAddedText(x) {
+  return [`This phone is already added${x.status === 'sold' ? ' (already sold)' : x.shop_name ? ` (in stock at ${x.shop_name})` : ''}.`, '',
+    `Model: ${x.name || '-'}`, `IMEI 1: ${x.imei || '-'}`, ...(x.imei2 ? [`IMEI 2: ${x.imei2}`] : [])].join('\n');
+}
+
 // A supplier (purchase) invoice. lines: [{category, subcategory, name, brand, color, storage, ram, imei, imei2, serial, hsn, gst_rate, qty, rate, price}]
 // rate is the supplier's rate including tax. Every line is added to stock under the shop, with the purchase date on the stock item.
 export async function createPurchase({ shop: shopArg, supplier, invoiceNo, irn, purchaseDate, invoiceTotal, lines }) {
@@ -193,14 +209,17 @@ export async function createPurchase({ shop: shopArg, supplier, invoiceNo, irn, 
   await d.withTransactionAsync(async () => {
     const shop = await d.getFirstAsync('SELECT * FROM shops WHERE id=?', [shopArg.id]);
     if (!shop || !shop.gstin) throw new Error('This shop has no GST number. Add it under Shop first.');
-    const g = supplier.gstin.toUpperCase().trim();
-    if (g === shop.gstin) throw new Error('The supplier GSTIN is the same as your shop GSTIN.');
-    const sc = g.slice(0, 2);
-    let sup = await d.getFirstAsync('SELECT id FROM suppliers WHERE gstin=?', [g]);
+    // the supplier GSTIN is optional (invoice typed by hand): without it the supplier is found by name, saved with
+    // no GSTIN, and the purchase counts as same-state (CGST + SGST)
+    const g = String(supplier.gstin || '').toUpperCase().trim();
+    if (g && g === shop.gstin) throw new Error('The supplier GSTIN is the same as your shop GSTIN.');
+    const sc = g ? g.slice(0, 2) : String(shop.gstin).slice(0, 2);
+    let sup = g ? await d.getFirstAsync('SELECT id FROM suppliers WHERE gstin=?', [g])
+      : await d.getFirstAsync("SELECT id FROM suppliers WHERE COALESCE(gstin,'')='' AND LOWER(TRIM(name))=LOWER(TRIM(?))", [supplier.name]);
     if (sup) {
       await d.runAsync('UPDATE suppliers SET name=?,address=?,phone=?,state_code=? WHERE id=?', [supplier.name, supplier.address, supplier.phone, sc, sup.id]);
     } else {
-      sup = { id: (await d.runAsync('INSERT INTO suppliers(name,gstin,address,phone,state_code) VALUES(?,?,?,?,?)', [supplier.name, g, supplier.address, supplier.phone, sc])).lastInsertRowId };
+      sup = { id: (await d.runAsync('INSERT INTO suppliers(name,gstin,address,phone,state_code) VALUES(?,?,?,?,?)', [supplier.name, g || null, supplier.address, supplier.phone, sc])).lastInsertRowId };
     }
     // the invoice number is optional (items typed by hand): an empty one is saved as NULL, which is never a duplicate
     invoiceNo = (invoiceNo || '').trim() || null;
@@ -225,8 +244,10 @@ export async function createPurchase({ shop: shopArg, supplier, invoiceNo, irn, 
         const ids = [l.imei, l.imei2].filter(Boolean);
         if (ids.length) {
           const ph = ids.map(() => '?').join(',');
-          const x = await d.getFirstAsync(`SELECT name FROM inventory WHERE imei IN (${ph}) OR imei2 IN (${ph})`, [...ids, ...ids]);
-          if (x) throw new Error(`IMEI ${ids.join(' / ')} is already in stock ("${x.name}").`);
+          const x = await d.getFirstAsync(
+            `SELECT i.name, i.imei, i.imei2, i.status, s.name AS shop_name FROM inventory i LEFT JOIN shops s ON s.id=i.shop_id
+             WHERE i.imei IN (${ph}) OR i.imei2 IN (${ph})`, [...ids, ...ids]);
+          if (x) throw new Error(phoneAddedText(x));
         }
       }
       // a serial number already in stock (re-imported invoice, misread number) is refused
@@ -234,7 +255,7 @@ export async function createPurchase({ shop: shopArg, supplier, invoiceNo, irn, 
         const sx = await d.getFirstAsync('SELECT name FROM inventory WHERE serial=?', [l.serial]);
         if (sx) throw new Error(`Serial number ${l.serial} is already in stock ("${sx.name}").`);
       }
-      const qty = phone || l.category === 'tv' ? 1 : l.qty;
+      const qty = phone || (l.category === 'tv' && l.serial) ? 1 : l.qty; // a TV without a serial number is counted by qty
       const acc = l.category === 'accessory';
       const pid = l.ean ? await upsertProduct(d, { ean: l.ean, article_no: l.article_no, model: l.name, category: l.category, subcategory: acc ? l.subcategory : null,
         brand: l.brand, manufacturer: l.manufacturer, hsn: l.hsn, gst_rate: l.gst_rate, ram: l.ram, storage: l.storage, color: l.color }) : null;
@@ -351,7 +372,7 @@ export async function createTransfer({ fromShop, toShop, date, remarks, items, r
       }
       let toId = r.id;
       // the same item already in the other shop (accessories / own categories without IMEI or serial number)
-      const loose = !isUnit(r.category || 'phone') && !r.imei && !r.serial;
+      const loose = !isUnitItem(r) && !r.imei && !r.serial;
       const same = loose ? await d.getFirstAsync(
         `SELECT id FROM inventory WHERE shop_id=? AND status='in_stock' AND name=? AND COALESCE(category,'')=? AND COALESCE(subcategory,'')=?
            AND COALESCE(product_id,0)=? AND COALESCE(cost,0)=? AND COALESCE(price,0)=? AND COALESCE(serial,'')='' AND COALESCE(imei,'')=''`,

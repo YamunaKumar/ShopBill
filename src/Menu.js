@@ -3,16 +3,16 @@ import { Modal, Text, TouchableOpacity, View } from 'react-native';
 import { C } from './ui';
 
 export const MENU = [
-  ['Home', 'Home'], ['Bill', 'New bill'], ['Stock', 'Stock'], ['Transfers', 'Stock transfer'],['Products', 'Products (EAN, HSN)'], ['Buyers', 'Buyers'], ['Invoices', 'Invoices'], ['Shop', 'Shop'], ['Cloud', 'Cloud sync'],
+  ['Home', 'Home'], ['Bill', 'New bill'], ['Stock', 'Stock'], ['Transfers', 'Stock transfer'],['Buyers', 'Customers'], ['Invoices', 'Invoices'], ['Shop', 'Shop'], ['Cloud', 'Cloud sync'],
 ];
 
 // Hamburger button for the header. Opens the menu as a side sheet.
-export function MenuButton({ navigation, current }) {
+export function MenuButton({ navigation, current, color = C.ink }) {
   const [open, setOpen] = useState(false);
   return (
     <View>
       <TouchableOpacity onPress={() => setOpen(true)} accessibilityLabel="Menu" style={{ paddingHorizontal: 16, paddingVertical: 10 }}>
-        {[0, 1, 2].map(i => <View key={i} style={{ width: 22, height: 2.5, backgroundColor: C.ink, marginVertical: 2.5, borderRadius: 2 }} />)}
+        {[0, 1, 2].map(i => <View key={i} style={{ width: 22, height: 2.5, backgroundColor: color, marginVertical: 2.5, borderRadius: 2 }} />)}
       </TouchableOpacity>
       <Modal transparent visible={open} animationType="fade" onRequestClose={() => setOpen(false)}>
         <TouchableOpacity activeOpacity={1} onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', flexDirection: 'row' }}>

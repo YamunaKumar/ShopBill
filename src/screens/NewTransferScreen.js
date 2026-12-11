@@ -3,7 +3,7 @@ import { Alert, BackHandler, ScrollView, StyleSheet, Text, TextInput, TouchableO
 import { useFocusEffect } from '@react-navigation/native';
 import { createTransfer, db } from '../db';
 import { fmtInput, fmtShow, parseInput } from '../dt';
-import { catLabel, isUnit } from '../catalog';
+import { catLabel, isUnitItem } from '../catalog';
 import { G } from '../InvoiceUI';
 import { useShop } from '../useShop';
 import { Btn, Chip, DateTimeField, Dropdown, s, C } from '../ui';
@@ -91,8 +91,8 @@ export default function NewTransferScreen({ navigation, route }) {
     const m = new Map();
     for (const r of stock) {
       // by model name (some units of a model may be linked to a product record and some not)
-      const k = `${r.category || 'phone'}|${String(r.name || '').trim().toLowerCase()}|${r.subcategory || ''}`;
-      if (!m.has(k)) m.set(k, { key: k, name: r.name, category: r.category || 'phone', subcategory: r.subcategory, brand: r.brand, unit: isUnit(r.category || 'phone'), rows: [] });
+      const k = `${r.category || 'phone'}|${String(r.name || '').trim().toLowerCase()}|${r.subcategory || ''}|${isUnitItem(r) ? 'u' : 'q'}`;
+      if (!m.has(k)) m.set(k, { key: k, name: r.name, category: r.category || 'phone', subcategory: r.subcategory, brand: r.brand, unit: isUnitItem(r), rows: [] });
       m.get(k).rows.push(r);
     }
     return [...m.values()].map(g => ({ ...g, avail: g.rows.reduce((t, r) => t + (r.qty || 0), 0) }));

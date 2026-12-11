@@ -1,16 +1,33 @@
 import React, { useMemo, useState } from 'react';
-import { ScrollView, Text, View, TextInput, Switch, Alert, TouchableOpacity } from 'react-native';
+import { ScrollView, StyleSheet, Text, View, TextInput, Alert, TouchableOpacity } from 'react-native';
 import { db, createInvoice } from '../db';
 import { calc, money, printInvoice, shareInvoicePdf } from '../invoice';
 import Scanner from '../Scanner';
 import ShopPicker from '../ShopPicker';
 import { useShop } from '../useShop';
-import { catLabel, isUnit } from '../catalog';
+import { catLabel, isUnit, isUnitItem } from '../catalog';
 import { TrashIcon } from '../ImportGroup';
 import ItemInfo from '../ItemInfo';
-import { Btn, Card, Chip, Field, H, ScanIconButton, s, C } from '../ui';
+import { Btn, Card, Chip, Field, H, ScanIconButton, cleanAmount, s, C } from '../ui';
 
 const emptyCust = { name: '', mobile: '', address: '', gstin: '' };
+const GST_CHOICES = [0, 5, 12, 18, 28];
+const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
+
+// colours from the app scheme (CLAUDE.md section 11): header #E2F1EB, pencil #0E5A3C, totals green on #DDF3E2
+const st = StyleSheet.create({
+  gstRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#E6F4EA', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 5, marginTop: 6 },
+  pencil: { fontSize: 20, color: '#0E5A3C' },
+  lineTotal: { fontWeight: '800', color: '#1B7A3E' },
+  totBox: { backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: C.line, marginBottom: 12, overflow: 'hidden' },
+  totHead: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#E2F1EB', paddingHorizontal: 12, paddingVertical: 8 },
+  totTitle: { flex: 1, fontSize: 17, fontWeight: '800', color: '#14213D' },
+  totEdit: { padding: 12, borderBottomWidth: 1, borderColor: C.line },
+  totRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6 },
+  totK: { flex: 1, color: C.ink },
+  totV: { color: C.ink, fontWeight: '600' },
+  grand: { backgroundColor: '#DDF3E2', paddingVertical: 10, marginTop: 4 },
+});
 
 export default function BillingScreen() {
   const { shops, activeId, shop, pick, reload } = useShop();
@@ -26,7 +43,16 @@ export default function BillingScreen() {
   const [pay, setPay] = useState('Cash');
   const [scan, setScan] = useState(false);
 
-  const totals = useMemo(() => calc(lines.map(l => ({ ...l.inv, qty: l.qty, price: l.price })), dType, dVal, inter), [lines, dType, dVal, inter]);
+  // GST is added on top of the selling price (Yamuna, 2026-12-11): a line's billed price is its selling price + its GST %.
+  // The bill is saved with that GST-included price and the GST %, so the printed invoice shows the selling price as the
+  // taxable value with CGST + SGST (or IGST) on top, and older bills (saved GST-included) print as before.
+  const withGst = l => r2((Number(l.price) || 0) * (1 + (Number(l.gst) || 0) / 100));
+  const billLines = lines.map(l => ({ inv: { ...l.inv, gst_rate: Number(l.gst) || 0 }, qty: l.qty, price: withGst(l) }));
+  const totals = useMemo(() => calc(billLines.map(l => ({ ...l.inv, qty: l.qty, price: l.price })), dType, dVal, inter), [lines, dType, dVal, inter]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rates = [...new Set(lines.map(l => Number(l.gst) || 0))];
+  const oneRate = rates.length === 1 ? rates[0] : null; // the same GST % on every line: shown in the labels
+  const [editTot, setEditTot] = useState(false);       // ✎ on the bill total: GST type and GST % for all items
+  const [editGst, setEditGst] = useState(null);        // ✎ on a line: the line whose GST % is being changed
 
   const onMobile = async v => {
     const m = v.replace(/\D/g, '').slice(0, 10);
@@ -56,7 +82,8 @@ export default function BillingScreen() {
         if (inv.imei || ex.qty >= inv.qty) { Alert.alert('Already added', inv.imei ? 'This IMEI is already on the bill.' : 'No more stock available.'); return ls; }
         return ls.map(l => (l === ex ? { ...l, qty: l.qty + 1 } : l));
       }
-      return [...ls, { inv, qty: 1, price: inv.price }];
+      // price: the selling price (before GST); gst: the item's GST % (18 when the item has none)
+      return [...ls, { inv, qty: 1, price: inv.price, gst: inv.gst_rate ?? 18 }];
     });
     setQ(''); setHits([]);
   };
@@ -73,9 +100,12 @@ export default function BillingScreen() {
     { text: 'No', style: 'cancel' },
     { text: 'Yes', style: 'destructive', onPress: () => setLines(ls => ls.filter((_, k) => k !== i)) },
   ]);
-  const setPrice = (i, v) => setLines(ls => ls.map((l, k) => (k === i ? { ...l, price: Number(v) || 0 } : l)));
+  // "37,499" is 37499 (commas dropped), not 0
+  const setPrice = (i, v) => setLines(ls => ls.map((l, k) => (k === i ? { ...l, price: Number(cleanAmount(v)) || 0 } : l)));
+  const setGst = (i, g) => setLines(ls => ls.map((l, k) => (k === i ? { ...l, gst: g } : l)));
+  const setGstAll = g => setLines(ls => ls.map(l => ({ ...l, gst: g })));
 
-  const reset = () => { setCust(emptyCust); setRepeat(null); setLines([]); setDVal(''); setInter(false); setPay('Cash'); };
+  const reset = () => { setCust(emptyCust); setRepeat(null); setLines([]); setDVal(''); setInter(false); setPay('Cash'); setEditTot(false); setEditGst(null); };
 
   const save = async () => {
     if (!cust.name.trim() || cust.mobile.length !== 10) return Alert.alert('Buyer details needed', 'Enter the buyer name and a 10-digit mobile number.');
@@ -83,7 +113,7 @@ export default function BillingScreen() {
     if (!shop.gstin) return Alert.alert('Shop GST number missing', 'Add a GST number for this shop under Shop before billing.');
     if (lines.some(l => !(Number(l.price) > 0))) return Alert.alert('Price missing', 'An item has no selling price. Enter the price on that line.');
     try {
-      const id = await createInvoice({ shop, customer: cust, lines, discountType: dType, discountVal: dVal, interState: inter, payMode: pay });
+      const id = await createInvoice({ shop, customer: cust, lines: billLines, discountType: dType, discountVal: dVal, interState: inter, payMode: pay });
       Alert.alert('Invoice saved', 'What would you like to do?', [
         { text: 'Print', onPress: () => printInvoice(id) },
         { text: 'Share PDF', onPress: () => shareInvoicePdf(id) },
@@ -128,11 +158,11 @@ export default function BillingScreen() {
                 <TrashIcon color={C.warn} size={20} />
               </TouchableOpacity>
             </View>
-            {!isUnit(l.inv.category) && <Text style={s.mute}>{l.inv.subcategory || catLabel(l.inv.category)} · {l.inv.qty} in stock</Text>}
+            {!isUnitItem(l.inv) && <Text style={s.mute}>{l.inv.subcategory || catLabel(l.inv.category)} · {l.inv.qty} in stock</Text>}
             {!!l.inv.imei && <Text style={s.mute}>IMEI {l.inv.imei}{l.inv.imei2 ? ` / ${l.inv.imei2}` : ''}{l.inv.serial ? ` · S/N ${l.inv.serial}` : ''}</Text>}
             {!l.inv.imei && !!l.inv.serial && <Text style={s.mute}>{l.inv.category === 'tv' ? 'TV · ' : ''}S/N {l.inv.serial}</Text>}
             <View style={[s.row, { marginTop: 6 }]}>
-              {!isUnit(l.inv.category) ? (
+              {!isUnitItem(l.inv) ? (
                 <View style={s.row}>
                   <Btn title="-" kind="ghost" onPress={() => setQty(i, l.qty - 1)} style={{ paddingVertical: 4, paddingHorizontal: 12 }} />
                   <TextInput style={[s.input, { width: 54, marginHorizontal: 6, paddingVertical: 4, textAlign: 'center' }]} keyboardType="number-pad"
@@ -142,8 +172,23 @@ export default function BillingScreen() {
                 </View>
               ) : <Text style={s.mute}>Qty 1 × price</Text>}
               <TextInput style={[s.input, { width: 110, marginLeft: 8, paddingVertical: 4 }]} keyboardType="decimal-pad"
-                defaultValue={String(l.price)} onChangeText={v => setPrice(i, v)} />
+                defaultValue={String(l.price)} onChangeText={v => setPrice(i, v)} accessibilityLabel="Selling price before GST" />
             </View>
+            <Text style={[s.mute, { fontSize: 12, marginTop: 2, textAlign: 'right' }]}>Selling price (before GST)</Text>
+            {/* GST of this line, added on top; ✎ changes its GST % */}
+            <View style={st.gstRow}>
+              <Text style={{ color: C.ink }}>GST {Number(l.gst) || 0}%</Text>
+              <TouchableOpacity onPress={() => setEditGst(editGst === i ? null : i)} hitSlop={10} accessibilityLabel="Edit GST %" style={{ paddingHorizontal: 8 }}>
+                <Text style={st.pencil}>{'✎'}</Text>
+              </TouchableOpacity>
+              <Text style={[s.mute, { flex: 1 }]}>+ ₹ {money(withGst(l) * l.qty - (Number(l.price) || 0) * l.qty)}</Text>
+              <Text style={st.lineTotal}>₹ {money(withGst(l) * l.qty)}</Text>
+            </View>
+            {editGst === i && (
+              <View style={[s.row, { flexWrap: 'wrap', marginTop: 6 }]}>
+                {GST_CHOICES.map(g => <Chip key={g} title={`${g}%`} on={Number(l.gst) === g} onPress={() => { setGst(i, g); setEditGst(null); }} />)}
+              </View>
+            )}
           </View>))}
         {!lines.length && <Text style={[s.mute, { marginTop: 8 }]}>No items yet. Scan the box or search above.</Text>}
       </Card>
@@ -153,17 +198,43 @@ export default function BillingScreen() {
         <View style={s.row}>
           {['Cash', 'UPI', 'Card', 'Finance'].map(p => <Chip key={p} title={p} on={pay === p} onPress={() => setPay(p)} />)}
         </View>
-        <View style={[s.row, { marginTop: 12 }]}>
-          <Switch value={inter} onValueChange={setInter} trackColor={{ true: C.main }} />
-          <Text style={{ marginLeft: 8, color: C.ink }}>Buyer is in another state (IGST)</Text>
-        </View>
       </Card>
 
-      <Card style={{ backgroundColor: C.mainSoft }}>
-        <Text style={s.mute}>Gross {money(totals.gross)}</Text>
-        <Text style={s.mute}>Taxable {money(totals.taxable)} · {inter ? `IGST ${money(totals.igst)}` : `CGST ${money(totals.cgst)} + SGST ${money(totals.sgst)}`}</Text>
-        <Text style={{ fontSize: 24, fontWeight: '700', color: C.ink, marginTop: 4 }}>Rs. {money(totals.total)}</Text>
-      </Card>
+      {/* the bill total: price before GST, the GST added on top, the total; ✎ changes the GST type and the GST % of all items */}
+      <View style={st.totBox}>
+        <View style={st.totHead}>
+          <Text style={st.totTitle}>Bill total</Text>
+          <TouchableOpacity onPress={() => setEditTot(x => !x)} hitSlop={10} accessibilityLabel="Edit GST" style={{ paddingHorizontal: 6 }}>
+            <Text style={st.pencil}>{editTot ? '✓' : '✎'}</Text>
+          </TouchableOpacity>
+        </View>
+        {editTot && (
+          <View style={st.totEdit}>
+            <Text style={s.label}>GST type</Text>
+            <View style={[s.row, { marginBottom: 8 }]}>
+              <Chip title="CGST + SGST (same state)" on={!inter} onPress={() => setInter(false)} />
+              <Chip title="IGST (other state)" on={inter} onPress={() => setInter(true)} />
+            </View>
+            <Text style={s.label}>GST % for all items</Text>
+            <View style={[s.row, { flexWrap: 'wrap' }]}>
+              {GST_CHOICES.map(g => <Chip key={g} title={`${g}%`} on={oneRate === g && !!lines.length} onPress={() => setGstAll(g)} />)}
+            </View>
+            <Text style={[s.mute, { fontSize: 12, marginTop: 4 }]}>One item different? Use ✎ next to its GST.</Text>
+          </View>
+        )}
+        <View style={st.totRow}><Text style={st.totK}>Price before GST</Text><Text style={st.totV}>₹ {money(totals.taxable)}</Text></View>
+        {inter ? (
+          <View style={st.totRow}><Text style={st.totK}>IGST{oneRate !== null ? ` ${oneRate}%` : ''}</Text><Text style={st.totV}>₹ {money(totals.igst)}</Text></View>
+        ) : (<>
+          <View style={st.totRow}><Text style={st.totK}>CGST{oneRate !== null ? ` ${oneRate / 2}%` : ''}</Text><Text style={st.totV}>₹ {money(totals.cgst)}</Text></View>
+          <View style={st.totRow}><Text style={st.totK}>SGST{oneRate !== null ? ` ${oneRate / 2}%` : ''}</Text><Text style={st.totV}>₹ {money(totals.sgst)}</Text></View>
+        </>)}
+        {!!totals.roundOff && <View style={st.totRow}><Text style={st.totK}>Round off</Text><Text style={st.totV}>₹ {totals.roundOff > 0 ? '+' : ''}{money(totals.roundOff)}</Text></View>}
+        <View style={[st.totRow, st.grand]}>
+          <Text style={{ fontSize: 17, fontWeight: '800', color: C.ink }}>Total (incl. GST)</Text>
+          <Text style={{ fontSize: 24, fontWeight: '800', color: '#1B7A3E' }}>₹ {money(totals.total)}</Text>
+        </View>
+      </View>
       <Btn title="Save invoice" onPress={save} style={{ marginBottom: 40 }} />
       <Scanner visible={scan} onClose={() => setScan(false)} onScan={onScan} hint="Scan the IMEI or serial barcode on the box" />
       <ItemInfo item={info} onClose={() => setInfo(null)} />

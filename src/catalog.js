@@ -5,6 +5,9 @@ export const DEFAULT_SUB = 'Headset';
 export const CATEGORIES = [{ id: 'phone', label: 'Phone' }, { id: 'tv', label: 'TV' }, { id: 'accessory', label: 'Accessories' }];
 // Phones and TVs are one per IMEI / serial number (qty 1); accessories are counted by qty.
 export const isUnit = c => c === 'phone' || c === 'tv';
+// One stock row: a phone is always one unit; a TV is one unit only when it has a serial number
+// (a TV without a serial number is counted by qty, like an accessory).
+export const isUnitItem = r => { const c = (r && r.category) || 'phone'; return c === 'phone' || (c === 'tv' && !!String(r.serial || '').trim()); };
 // A category added by the shop (e.g. 'Smart Watch') is stored by its name and shown as it is.
 export const catLabel = (c, sub) => (c === 'accessory' ? `Accessory · ${sub || 'Other'}` : c === 'tv' ? 'TV' : !c || c === 'phone' ? 'Phone'
   : c === 'other' ? 'New item' : c);

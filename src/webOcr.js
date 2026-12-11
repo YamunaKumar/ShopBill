@@ -53,15 +53,15 @@ export async function readCanvas(c, psm = '3') {
 
 // Reads a label photo in several ways (grey / colour / black-and-white, block and scattered layout), adding up
 // what each finds, and stops early once IMEI 1, model, RAM and storage are all there.
-// parse(text) -> { field: value }. Returns { p, raw }.
-export async function readLabel(src, crop, parse) {
+// parse(text) -> { field: value }. done(p): enough found, stop early. Returns { p, raw }.
+export async function readLabel(src, crop, parse, done = p => p.imei && p.model && p.ram && p.storage) {
   const tries = [['gray', '3'], ['gray', '11'], ['bw', '11'], ['color', '3'], ['bw', '3']];
   let p = {}, raw = '';
   for (const [mode, psm] of tries) {
     const text = await readCanvas(prepare(src, crop, 2000, mode), psm);
     raw += `\n${text}`;
     p = mergeFound(p, parse(text));
-    if (p.imei && p.model && p.ram && p.storage) break;
+    if (done(p)) break;
   }
   // and once more on all the text together (a label word read in one try, its value in another)
   p = mergeFound(p, parse(raw));

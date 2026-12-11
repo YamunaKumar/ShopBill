@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Text, TextInput, TouchableOpacity, View, StyleSheet, Modal, ScrollView } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { Text, TextInput, TouchableOpacity, View, StyleSheet, Modal, ScrollView, useWindowDimensions } from 'react-native';
 import Calendar, { CalendarIcon } from './Calendar';
 
 // btn: the colour of every button (filled, outline, selected tab / chip)
@@ -39,6 +39,15 @@ export const Chip = ({ title, on, onPress }) => (
   </TouchableOpacity>
 );
 // Two-or-more option switch (e.g. Phone | Accessories). options: [{ id, label }]
+// Amount boxes (purchase price, selling price, MRP...): digits and one decimal point only, so "37,499.00" or
+// "Rs. 37 499" become "37499.00" / "37499" (no commas, typed, pasted or from the scanner).
+export const cleanAmount = v => {
+  // a currency word in front ("Rs.", "INR", "₹") goes with its dot; then only digits and dots are kept
+  const t = String(v ?? '').replace(/^[^\d]*[A-Za-z₹][^\d]*/, '').replace(/[^\d.]/g, '');
+  const i = t.indexOf('.');
+  return i < 0 ? t : t.slice(0, i + 1) + t.slice(i + 1).replace(/\./g, '');
+};
+
 export const Segmented = ({ value, options, onSelect, gap = 0 }) => (
   <View style={{ flexDirection: 'row', backgroundColor: '#E3E8E6', borderRadius: 8, padding: 3, marginBottom: 12 }}>
     {options.map((o, i) => (
@@ -50,17 +59,46 @@ export const Segmented = ({ value, options, onSelect, gap = 0 }) => (
   </View>
 );
 // Simple combo box: shows the selected option and opens a pick-list. options: [{ id, label }]
-export function Dropdown({ label, value, options, onSelect }) {
+// inline: a small box as wide as its text; the list floats over the page right under the box, lined up with
+// its right edge (nothing below moves, no dark popup). Tapping outside the list closes it.
+export function Dropdown({ label, value, options, onSelect, inline }) {
   const [open, setOpen] = useState(false);
+  const [at, setAt] = useState(null); // inline: where the box is on the screen { x, y, w, h }
+  const box = useRef(null);
+  const win = useWindowDimensions();
   const sel = options.find(o => o.id === value);
+  const tapBox = () => {
+    if (!inline) return setOpen(true);
+    if (open) return setOpen(false);
+    if (!box.current) return setOpen(true);
+    box.current.measureInWindow((x, y, w, h) => { setAt({ x, y, w, h }); setOpen(true); });
+    return undefined;
+  };
   return (
-    <View style={{ marginBottom: 10 }}>
+    <View style={inline ? { alignSelf: 'flex-end' } : { marginBottom: 10 }}>
       {!!label && <Text style={s.label}>{label}</Text>}
-      <TouchableOpacity style={[s.input, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]} onPress={() => setOpen(true)}>
-        <Text style={{ color: C.ink, fontSize: 15, flex: 1 }} numberOfLines={1}>{sel ? sel.label : 'Select'}</Text>
-        <Text style={{ color: C.mute, marginLeft: 8 }}>{'\u25BE'}</Text>
+      <TouchableOpacity ref={box} onPress={tapBox}
+        style={[s.input, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, inline && { paddingVertical: 6 }]}>
+        <Text style={[{ color: C.ink, fontSize: 15 }, !inline && { flex: 1 }]} numberOfLines={1}>{sel ? sel.label : 'Select'}</Text>
+        <Text style={{ color: C.mute, marginLeft: 8 }}>{inline && open ? '\u25B4' : '\u25BE'}</Text>
       </TouchableOpacity>
-      <Modal transparent visible={open} animationType="fade" onRequestClose={() => setOpen(false)}>
+      <Modal transparent visible={!!inline && open && !!at} animationType="none" onRequestClose={() => setOpen(false)}>
+        <TouchableOpacity activeOpacity={1} onPress={() => setOpen(false)} style={{ flex: 1 }}>
+          {!!at && (
+            <View style={{ position: 'absolute', top: at.y + at.h + 4, right: Math.max(8, win.width - (at.x + at.w)), minWidth: Math.max(at.w, 160),
+              backgroundColor: '#fff', borderWidth: 1, borderColor: C.line, borderRadius: 8, overflow: 'hidden',
+              shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 8 }}>
+              {options.map(o => (
+                <TouchableOpacity key={o.id} onPress={() => { setOpen(false); onSelect(o.id); }}
+                  style={{ paddingVertical: 10, paddingHorizontal: 14, borderBottomWidth: 1, borderColor: C.line, backgroundColor: o.id === value ? C.mainSoft : '#fff' }}>
+                  <Text style={{ color: C.ink, fontSize: 15, fontWeight: o.id === value ? '700' : '400' }}>{o.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+        </TouchableOpacity>
+      </Modal>
+      <Modal transparent visible={!inline && open} animationType="fade" onRequestClose={() => setOpen(false)}>
         <TouchableOpacity activeOpacity={1} onPress={() => setOpen(false)}
           style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', padding: 24 }}>
           <View style={{ backgroundColor: '#fff', borderRadius: 8, maxHeight: '70%' }}>

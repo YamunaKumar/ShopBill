@@ -22,7 +22,7 @@ export function useSubcats() {
   return [...SUBCATS, ...list.filter(x => !SUBCATS.some(b => b.toLowerCase() === x.toLowerCase()))];
 }
 
-// The accessory type chips with a + chip in front:
+// The accessory type chips with a + chip at the end:
 //  - + : a text box opens below the chips; the typed type is saved when Done is pressed or the box is left, and chosen;
 //  - tap a type the shop added while it is chosen: the same box opens with its name to correct it (saved the same way,
 //    and the stock, products and supplier invoice lines using the old name get the new one).
@@ -68,11 +68,11 @@ export default function SubcatChips({ value, onSelect }) {
   return (
     <View style={{ marginBottom: 10 }}>
       <ScrollView ref={row} horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        {all.map(x => <Chip key={x} title={x} on={value === x} onPress={() => tap(x)} />)}
         <TouchableOpacity onPress={() => setDraft({ from: null, text: '' })} accessibilityLabel="Add an accessory type"
           style={[s.chip, { borderColor: C.btn, borderWidth: 1.5, paddingHorizontal: 16 }]}>
           <Text style={{ color: C.btn, fontSize: 18, fontWeight: '800', lineHeight: 20 }}>+</Text>
         </TouchableOpacity>
-        {all.map(x => <Chip key={x} title={x} on={value === x} onPress={() => tap(x)} />)}
       </ScrollView>
       {!!draft && (
         <View style={{ marginTop: 8 }}>

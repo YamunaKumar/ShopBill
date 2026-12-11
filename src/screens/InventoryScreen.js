@@ -1,7 +1,7 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { FlatList, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { db, findProductByEan, findManufacturer, hsnForType, upsertProduct } from '../db';
+import { db, findPhoneByImei, findProductByEan, findManufacturer, hsnForType, phoneAddedText, upsertProduct } from '../db';
 import { fmtInput, parseInput } from '../dt';
 import { INCH_OPTIONS, catLabel, isUnit, itemTypeOf, validEan } from '../catalog';
 import Scanner from '../Scanner';
@@ -11,7 +11,7 @@ import { useShop } from '../useShop';
 import { Chevron, G } from '../InvoiceUI';
 import ImportGroup, { TrashIcon } from '../ImportGroup';
 import SubcatChips, { useSubcats } from '../SubcatChips';
-import { Btn, Card, Chip, DateTimeField, Dropdown, Field, ScanIconButton, Segmented, s, C } from '../ui';
+import { Btn, Card, Chip, DateTimeField, Dropdown, Field, ScanIconButton, Segmented, cleanAmount, s, C } from '../ui';
 
 const blank = { ean: '', name: '', brand: '', color: '', inch: '', ram: '', storage: '', mrp: '', hsn: '8517', gst_rate: '18', imei: '', imei2: '', serial: '', cost: '', price: '', qty: '1' };
 const RAM_OPTIONS = ['2 GB', '3 GB', '4 GB', '6 GB', '8 GB', '12 GB', '16 GB', '32 GB', '64 GB'];
@@ -50,11 +50,14 @@ export default function InventoryScreen({ route }) {
   const [pdate, setPdate] = useState(fmtInput()); // purchase date and time, today by default
   const [cat, setCat] = useState('phone');           // 'phone' | 'tv' | 'accessory'
   const [sub, setSub] = useState(DEFAULT_SUB);      // accessory sub category
-  const [filterCat, setFilterCat] = useState('all'); // 'all' | 'phone' | a sub category name
+  const [filterCat, setFilterCat] = useState('all'); // 'all' | 'phone' | 'tv' | 'accessory' | 'c:<own category>'
+  const [filterSub, setFilterSub] = useState(null);   // with 'accessory': null = all accessories, or one accessory type
+  const [subOpen, setSubOpen] = useState(false);      // the accessory type row: folded = shows the chosen type only
+  const subScroll = useRef(null);
   const [editId, setEditId] = useState(null);       // id of the item being edited, or null when adding
   const [editShopId, setEditShopId] = useState(null);
   const [scan, setScan] = useState(null);           // 'imei' | 'imei2' | 'serial' | 'search' | null
-  const [ocr, setOcr] = useState(false);
+  const [ocr, setOcr] = useState(null);             // label photo scan: 'all' (whole box label) | 'imei' | 'imei2' | 'serial' (that field only) | null
   const [raw, setRaw] = useState('');
   const [rawOpen, setRawOpen] = useState(false);
   const [show, setShow] = useState('in_stock');
@@ -108,7 +111,8 @@ export default function InventoryScreen({ route }) {
     if (!editId) applyType(c, DEFAULT_SUB);
   };
   const isPhone = cat === 'phone';
-  const oneEach = isUnit(cat); // phones and TVs: one per IMEI / serial number, qty 1
+  // phones: one per IMEI, qty 1. TVs: one per serial number when a serial is typed, otherwise qty is editable
+  const oneEach = isPhone || (cat === 'tv' && !!f.serial.trim());
 
   const clearForm = () => {
     setF(blank); setEanMsg(''); setPdate(fmtInput()); setSub(DEFAULT_SUB); setRaw(''); setRawOpen(false); setEditId(null); setEditShopId(null);
@@ -147,7 +151,8 @@ export default function InventoryScreen({ route }) {
       });
       load();
     } catch (e) {
-      Alert.alert('Could not save', /UNIQUE/i.test(String(e.message)) ? 'This IMEI is already in stock on another item.' : String(e.message));
+      if (/UNIQUE/i.test(String(e.message))) Alert.alert('Phone already added', 'This IMEI is already added on another phone. IMEI 1 is unique: one phone, one IMEI.');
+      else Alert.alert('Could not save', String(e.message));
     }
   };
   const removeOne = async uid => {
@@ -172,9 +177,18 @@ export default function InventoryScreen({ route }) {
     setScan(null);
   };
 
-  // Label scan: only brand, model (item name), colour, RAM and MRP are filled. All stay editable.
+  // Label scan. 'all': IMEI 1, IMEI 2, serial, brand, model, colour, RAM, storage and the price are filled.
+  // The Scan button next to IMEI 1 / IMEI 2 / Serial No fills only that field. All stay editable.
   const onOcr = (p, text) => {
-    setOcr(false);
+    const mode = ocr;
+    setOcr(null);
+    if (mode && mode !== 'all') {
+      const v = p && p[mode];
+      const label = { imei: 'IMEI 1', imei2: 'IMEI 2', serial: 'Serial No' }[mode];
+      if (!v) return Alert.alert(`No ${label} found`, `${text ? 'Text was read, but' : 'No text was read, so'} no ${label} was found. Take the photo again closer, or type it.`);
+      setF(x => ({ ...x, [mode]: v }));
+      return undefined;
+    }
     setRaw(text || '');
     setRawOpen(false);
     if (!p) return Alert.alert('Could not read the label', `${text || 'Unknown error'}\n\nTry again in better light, or type the details.`);
@@ -185,31 +199,30 @@ export default function InventoryScreen({ route }) {
     if (p.color) { n.color = p.color; got.push('colour'); }
     if (p.ram) { n.ram = p.ram; got.push('RAM'); }
     if (p.storage) { n.storage = p.storage; got.push('storage'); }
-    if (p.mrp) { n.mrp = p.mrp; got.push('MRP'); }
+    // the MRP on the box is also the selling price
+    // ...and the purchase price, when none was typed yet
+    if (p.mrp) { const m = cleanAmount(p.mrp); n.mrp = m; n.price = m; if (!String(n.cost || '').trim()) n.cost = m; got.push('selling price and purchase price'); }
     if (isPhone && p.imei) { n.imei = p.imei; got.push('IMEI 1'); }
     if (isPhone && p.imei2) { n.imei2 = p.imei2; got.push('IMEI 2'); }
+    if (p.serial) { n.serial = p.serial; got.push('serial no'); }
     setF(n);
     if (got.length) Alert.alert('Label read', `Filled: ${got.join(', ')}. Please check and correct anything that looks wrong.`);
     else if (!text) Alert.alert('No text found', 'The camera did not pick up any text. Use the torch, tap the text to focus, and try again.');
-    else Alert.alert('Nothing recognised', 'Text was read but no brand, model, colour, RAM or MRP was found. The text read is shown under the scan button.');
+    else Alert.alert('Nothing recognised', 'Text was read but no brand, model, colour, RAM or price was found. The text read is shown under the scan button.');
+    return undefined;
   };
 
   const save = async () => {
     if (!formShop) return Alert.alert('Choose a shop first');
     const pIso = parseInput(pdate);
     if (!pIso) return Alert.alert('Check the purchase date', 'Use the format YYYY-MM-DD HH:mm, for example 2026-11-30 14:30. Tap Now for the current time.');
-    if (!f.name.trim() || !f.price) return Alert.alert(oneEach ? 'Enter the model name and selling price' : 'Enter the item name and selling price');
-    if (cat === 'tv' && !f.serial.trim()) return Alert.alert('Enter the serial number', 'Each TV is tracked by its serial number.');
+    if (!f.name.trim() || !f.price) return Alert.alert(isUnit(cat) ? 'Enter the model name and selling price' : 'Enter the item name and selling price');
     const i1 = isPhone ? f.imei.trim() : '', i2 = isPhone ? f.imei2.trim() : '';
     if (i1 && i1 === i2) return Alert.alert('IMEI 1 and IMEI 2 are the same', 'Scan or type the second IMEI.');
     const d = await db();
-    const ids = [i1, i2].filter(Boolean);
-    if (ids.length) {
-      const ph = ids.map(() => '?').join(',');
-      const dup = await d.getFirstAsync(
-        `SELECT name FROM inventory WHERE (imei IN (${ph}) OR imei2 IN (${ph})) AND id <> ?`, [...ids, ...ids, editId || 0]);
-      if (dup) return Alert.alert('Already in stock records', `An IMEI you entered already belongs to "${dup.name}".`);
-    }
+    // IMEI 1 is unique: a phone already saved with this IMEI (in stock or sold) is refused
+    const dup = await findPhoneByImei([i1, i2], editId);
+    if (dup) return Alert.alert('Phone already added', phoneAddedText(dup));
     const ean = f.ean.trim();
     if (ean && !validEan(ean)) return Alert.alert('Check the EAN', 'An EAN has 8 to 13 digits (usually 13).');
     const base = [f.name.trim(), f.hsn, Number(f.gst_rate) || 0, i1 || null, i2 || null, f.serial.trim() || null, Number(f.cost) || 0, Number(f.price)];
@@ -252,7 +265,8 @@ export default function InventoryScreen({ route }) {
     (show === 'all' || i.status === show) &&
     (shopSel === 'all' || i.shop_id === shopSel) &&
     (filterCat === 'all' || (filterCat === 'phone' ? (i.category || 'phone') === 'phone' : filterCat === 'tv' ? i.category === 'tv'
-      : filterCat.startsWith('c:') ? i.category === filterCat.slice(2) : i.subcategory === filterCat)) &&
+      : filterCat === 'accessory' ? i.category === 'accessory' && (!filterSub || i.subcategory === filterSub)
+      : i.category === filterCat.slice(2))) &&
     (!q || [i.name, i.ean, i.manufacturer, i.imei, i.imei2, i.serial, i.brand, i.color, i.inch, i.ram, i.storage, i.subcategory, i.shop_name].some(v => (v || '').toLowerCase().includes(ql))))
     .sort(sorters[sort]);
   // one card per product: the same model (and EAN) in the same shop
@@ -292,8 +306,8 @@ export default function InventoryScreen({ route }) {
               <Segmented value={cat} options={CATEGORIES} onSelect={switchCat} />
               {isPhone ? (
                 <View>
-                  <Btn title="Scan box label (auto-fill)" kind="ghost" onPress={() => setOcr(true)} style={{ marginBottom: 6 }} />
-                  <Text style={[s.mute, { marginBottom: 8 }]}>Fills IMEI 1, IMEI 2, brand, model, colour, RAM, storage and MRP. You can edit all of them.</Text>
+                  <Btn title="Scan box label (auto-fill)" kind="ghost" onPress={() => setOcr('all')} style={{ marginBottom: 6 }} />
+                  <Text style={[s.mute, { marginBottom: 8 }]}>Fills IMEI 1, IMEI 2, serial no, brand, model, colour, RAM, storage and price. You can edit all of them.</Text>
                   {!!raw && (
                     <Text style={[s.mute, { marginBottom: 10 }]} numberOfLines={rawOpen ? undefined : 2} onPress={() => setRawOpen(!rawOpen)}>
                       Text read from label (tap to {rawOpen ? 'hide' : 'see all'}): {raw}
@@ -306,13 +320,20 @@ export default function InventoryScreen({ route }) {
                   <SubcatChips value={sub} onSelect={x => { setSub(x); if (!editId) applyType('accessory', x); }} />
                 </View>
               )}
-              <View style={s.row}>
-                <Field style={{ flex: 1, marginRight: 8 }} label="EAN (barcode on the box)" value={f.ean} onChangeText={onEan} keyboardType="number-pad" />
-                <Btn title="Scan" kind="ghost" onPress={() => setScan('ean')} style={{ marginTop: 8 }} />
-              </View>
-              {!!eanMsg && <Text style={{ color: C.main, marginBottom: 8 }}>{eanMsg}</Text>}
+              {/* first field: phones IMEI 1, TVs serial no. Scan = photo of the label, that value only */}
+              {isPhone ? (
+                <View style={s.row}>
+                  <Field style={{ flex: 1, marginRight: 8 }} label="IMEI 1" value={f.imei} onChangeText={set('imei')} keyboardType="number-pad" />
+                  <Btn title="Scan" kind="ghost" onPress={() => setOcr('imei')} style={{ marginTop: 8 }} />
+                </View>
+              ) : cat === 'tv' ? (
+                <View style={s.row}>
+                  <Field style={{ flex: 1, marginRight: 8 }} label="Serial number (optional)" value={f.serial} onChangeText={set('serial')} autoCapitalize="characters" />
+                  <Btn title="Scan" kind="ghost" onPress={() => setOcr('serial')} style={{ marginTop: 8 }} />
+                </View>
+              ) : null /* accessories: no EAN and no serial number box */}
               <DateTimeField label="Purchase date and time" value={pdate} onChange={setPdate} />
-              <Field label={oneEach ? 'Model name' : 'Item name'} value={f.name} onChangeText={set('name')} />
+              <Field label={isUnit(cat) ? 'Model name' : 'Item name'} value={f.name} onChangeText={set('name')} />
               <View style={s.row}>
                 <Field style={{ flex: 1, marginRight: 8 }} label="Brand" value={f.brand} onChangeText={set('brand')} />
                 {cat === 'tv'
@@ -341,33 +362,28 @@ export default function InventoryScreen({ route }) {
                   </ScrollView>
                 </View>
               )}
-              <Field label="MRP" value={f.mrp} onChangeText={set('mrp')} keyboardType="decimal-pad" />
               {isPhone && (
-                <View>
-                  <View style={s.row}>
-                    <Field style={{ flex: 1, marginRight: 8 }} label="IMEI 1" value={f.imei} onChangeText={set('imei')} keyboardType="number-pad" />
-                    <Btn title="Scan" kind="ghost" onPress={() => setScan('imei')} style={{ marginTop: 8 }} />
-                  </View>
-                  <View style={s.row}>
-                    <Field style={{ flex: 1, marginRight: 8 }} label="IMEI 2 (dual SIM)" value={f.imei2} onChangeText={set('imei2')} keyboardType="number-pad" />
-                    <Btn title="Scan" kind="ghost" onPress={() => setScan('imei2')} style={{ marginTop: 8 }} />
-                  </View>
+                <View style={s.row}>
+                  <Field style={{ flex: 1, marginRight: 8 }} label="IMEI 2 (dual SIM)" value={f.imei2} onChangeText={set('imei2')} keyboardType="number-pad" />
+                  <Btn title="Scan" kind="ghost" onPress={() => setOcr('imei2')} style={{ marginTop: 8 }} />
                 </View>
               )}
-              {/* serial number: phones, and accessories that have one (TVs) */}
+              {/* serial number: phones only (TVs have it as the first field, accessories have none) */}
+              {isPhone && (
+                <View style={s.row}>
+                  <Field style={{ flex: 1, marginRight: 8 }} label="Serial number" value={f.serial} onChangeText={set('serial')} autoCapitalize="characters" />
+                  <Btn title="Scan" kind="ghost" onPress={() => setOcr('serial')} style={{ marginTop: 8 }} />
+                </View>
+              )}
               <View style={s.row}>
-                <Field style={{ flex: 1, marginRight: 8 }} label={cat === 'tv' ? 'Serial number (required for TVs)' : isPhone ? 'Serial number' : 'Serial number (optional)'} value={f.serial} onChangeText={set('serial')} autoCapitalize="characters" />
-                <Btn title="Scan" kind="ghost" onPress={() => setScan('serial')} style={{ marginTop: 8 }} />
+                <Field style={{ flex: 1, marginRight: 8 }} label="Purchase price" value={f.cost} onChangeText={v => set('cost')(cleanAmount(v))} keyboardType="decimal-pad" />
+                <Field style={{ flex: 1 }} label="Selling price (with GST)" value={f.price} onChangeText={v => set('price')(cleanAmount(v))} keyboardType="decimal-pad" />
               </View>
               <View style={s.row}>
-                <Field style={{ flex: 1, marginRight: 8 }} label="Purchase price" value={f.cost} onChangeText={set('cost')} keyboardType="decimal-pad" />
-                <Field style={{ flex: 1 }} label="Selling price (with GST)" value={f.price} onChangeText={set('price')} keyboardType="decimal-pad" />
-              </View>
-              <View style={s.row}>
-                <Field style={{ flex: 1, marginRight: 8 }} label="HSN" value={f.hsn} onChangeText={set('hsn')} />
-                <Field style={{ flex: 1, marginRight: 8 }} label="GST %" value={f.gst_rate} onChangeText={set('gst_rate')} keyboardType="decimal-pad" />
+                {/* HSN and GST % are not shown: both are set by the item type (phone, headset ...) and still saved for the invoice;
+                    the GST % can be changed per item in New bill (✎) */}
                 {oneEach
-                  ? <Field style={{ flex: 1 }} label="Qty" value="1" editable={false} />
+                  ? <Field style={{ flex: 1 }} label={cat === 'tv' ? 'Qty (1 per serial no)' : 'Qty'} value="1" editable={false} />
                   : <Field style={{ flex: 1 }} label="Qty" value={f.qty} onChangeText={v => set('qty')(v.replace(/\D/g, ''))} keyboardType="number-pad" />}
               </View>
               <View style={s.row}>
@@ -379,12 +395,13 @@ export default function InventoryScreen({ route }) {
           <View style={{ height: 30 }} />
         </ScrollView>
         <Scanner visible={!!scan} want={scan} onClose={() => setScan(null)} hint={HINTS[scan]} accept={accept} onScan={onScanned} />
-        <OcrScanner visible={ocr} onClose={() => setOcr(false)} onResult={onOcr} />
+        <OcrScanner visible={!!ocr} only={ocr && ocr !== 'all' ? [ocr] : null} onClose={() => setOcr(null)} onResult={onOcr} />
       </View>
     );
   }
 
-  const typeChips = [['all', 'All types'], ['phone', 'Phones'], ['tv', 'TVs'], ...subcats.map(x => [x, x]),
+  // main types; Accessories shows its types (Headset, Charger ...) in a second row below
+  const typeChips = [['all', 'All types'], ['phone', 'Phones'], ['tv', 'TVs'], ['accessory', 'Accessories'],
     // categories the shop added from supplier invoices (Smart Watch...)
     ...[...new Set(items.map(i => i.category).filter(c => c && !['phone', 'tv', 'accessory'].includes(c)))].map(c => [`c:${c}`, c])];
   return (
@@ -397,21 +414,45 @@ export default function InventoryScreen({ route }) {
                 placeholder="Search products, EAN, IMEI or model" placeholderTextColor="#8A9692" />
               <ScanIconButton onPress={() => setScan('search')} />
             </View>
-            <View style={[s.row, { alignItems: 'center', marginBottom: 4 }]}>
+            <View style={[s.row, { alignItems: 'center', marginBottom: 10 }]}>
               <Text style={{ color: C.ink, fontSize: 15, marginRight: 12 }}>Shop</Text>
               <View style={{ flex: 1 }}>
                 <Dropdown value={shopSel} onSelect={setFilterShop}
                   options={[...shops.map(x => ({ id: x.id, label: x.id === activeId ? `${x.name} (Default)` : x.name })), { id: 'all', label: 'All shops' }]} />
               </View>
             </View>
-            <View style={[s.row, { marginBottom: 6 }]}>
+            {/* In stock / Sold / All chips, and the type combo (All types, Phones, TVs, Accessories ...) on the same row */}
+            <View style={[s.row, { alignItems: 'center', marginBottom: 10 }]}>
               <Chip title="In stock" on={show === 'in_stock'} onPress={() => setShow('in_stock')} />
               <Chip title="Sold" on={show === 'sold'} onPress={() => setShow('sold')} />
               <Chip title="All" on={show === 'all'} onPress={() => setShow('all')} />
+              <View style={{ flex: 1, alignItems: 'flex-end' }}>
+                <Dropdown inline value={filterCat} options={typeChips.map(([id, label]) => ({ id, label }))}
+                  onSelect={id => { setFilterCat(id); setFilterSub(null); setSubOpen(false); }} />
+              </View>
             </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 8 }}>
-              {typeChips.map(([id, label]) => <Chip key={id} title={label} on={filterCat === id} onPress={() => setFilterCat(id)} />)}
-            </ScrollView>
+            {filterCat === 'accessory' && (
+              // folded: the header shows the chosen type; open: header "Accessory type", the chips, scrolled to the chosen one
+              <View style={sk.subRow}>
+                <TouchableOpacity style={sk.accHead} onPress={() => setSubOpen(o => !o)} accessibilityLabel="Accessory type">
+                  <Text style={[sk.subLabel, { flex: 1 }]}>{subOpen ? 'Accessory type' : (filterSub || 'All accessories')}</Text>
+                  <Text style={sk.subChev}>{subOpen ? '▴' : '▾'}</Text>
+                </TouchableOpacity>
+                {subOpen && (
+                  <ScrollView ref={subScroll} horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginTop: 6 }}>
+                    {[[null, 'All accessories'], ...subcats.map(x => [x, x])].map(([id, label]) => (
+                      <View key={label} onLayout={e => {
+                        const x = e.nativeEvent.layout.x;
+                        // scroll the chosen type into view when the row opens
+                        if (id === filterSub && subScroll.current) subScroll.current.scrollTo({ x: Math.max(0, x - 40), animated: false });
+                      }}>
+                        <Chip title={label} on={filterSub === id} onPress={() => { setFilterSub(id); setSubOpen(false); }} />
+                      </View>
+                    ))}
+                  </ScrollView>
+                )}
+              </View>
+            )}
             <View style={sk.countBar}>
               <Text style={{ fontWeight: '800', color: G.ink, fontSize: 17, flex: 1 }}>{products.length} {products.length === 1 ? 'item' : 'items'}</Text>
               <View style={{ width: 210 }}><Dropdown value={sort} onSelect={setSort} options={SORTS} /></View>
@@ -422,17 +463,18 @@ export default function InventoryScreen({ route }) {
           const i = g.rows[0];
           const phone = (i.category || 'phone') === 'phone', tv = i.category === 'tv';
           const units = g.rows.reduce((u, r) => u + (r.qty > 0 ? r.qty : 1), 0);
-          const total = g.rows.reduce((u, r) => u + (r.qty > 0 ? r.qty : 1) * (Number(r.cost) || 0), 0);
+          // the selling price is the main price: the group total is at the selling price (purchase price only when none is set)
+          const sellOf = r => Number(r.price) || Number(r.cost) || 0;
+          const total = g.rows.reduce((u, r) => u + (r.qty > 0 ? r.qty : 1) * sellOf(r), 0);
           const rupee = v => `\u20B9 ${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
           const open = isExpanded(g, n);
-          const word = phone ? 'phones' : tv ? 'TVs' : 'items';
           return (
             <View style={sk.group}>
-              {/* the product: tap to open or close its stock items */}
+              {/* the product: name (units), brand / colour / category, and the total at the selling price; tap to open or close */}
               <TouchableOpacity activeOpacity={0.8} onPress={() => toggle(g, n)} style={sk.groupHead}>
-                <View style={{ flex: 1 }}>
-                  <Text style={sk.title}>{i.name}</Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', marginTop: 2 }}>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <Text style={sk.title}>{i.name} <Text style={{ color: G.green }}>({units})</Text></Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', marginTop: 4 }}>
                     <Text style={{ color: G.mute, fontSize: 15 }}>
                       {[i.brand, tv ? (i.inch ? `${i.inch} Inch` : '') : i.color, i.category === 'accessory' && i.subcategory].filter(Boolean).join(' \u2022 ')}
                     </Text>
@@ -440,46 +482,40 @@ export default function InventoryScreen({ route }) {
                   </View>
                   {i.shop_name && shopSel === 'all' ? <Text style={{ color: G.mute, fontSize: 13, marginTop: 2 }}>Shop: {i.shop_name}</Text> : null}
                 </View>
-                <View style={sk.unitsPill}><Text style={{ color: G.ink, fontWeight: '800' }}>{units} {units === 1 ? 'Unit' : 'Units'}</Text></View>
+                <Text style={sk.groupTotal} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{rupee(total)}</Text>
                 <View style={{ width: 30, alignItems: 'center' }}><Chevron up={open} color={G.ink} /></View>
               </TouchableOpacity>
               {open && (
                 <View style={{ padding: 10 }}>
-                  <View style={sk.groupCost}>
-                    <View style={{ flex: 1, marginRight: 8 }}>
-                      <Text style={{ fontWeight: '800', color: G.ink, fontSize: 16 }}>Group Purchase Cost</Text>
-                      <Text style={{ color: G.mute }}>{units} individual {word} {'\u2022'} {rupee(i.cost)} each</Text>
-                    </View>
-                    <Text style={{ fontSize: 20, fontWeight: '800', color: G.green }}>{rupee(total)}</Text>
-                  </View>
-                  <View style={sk.subHead}><Text style={{ fontWeight: '800', color: G.ink, fontSize: 16 }}>Individual Stock Items</Text></View>
-                  {g.rows.map((r, k) => {
-                    const sold = r.status === 'sold';
-                    const idLabel = phone ? 'IMEI No' : 'Serial No';
-                    const idValue = phone ? (r.imei || 'Not entered') : (r.serial || (r.qty > 1 ? `Qty ${r.qty}` : '-'));
-                    return (
-                      // tap the row: the item popup for this stock item; the trash deletes it
-                      <TouchableOpacity key={r.id} activeOpacity={0.75} onPress={() => setOpenKey({ key: g.key, id: r.id })} style={sk.unit}>
-                        <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-                          <View style={sk.unitNo}><Text style={{ color: G.green, fontWeight: '800' }}>#{k + 1}</Text></View>
-                          <View style={{ flex: 1.6 }}>
+                  <View style={sk.itemsBox}>
+                    <View style={sk.subHead}><Text style={{ fontWeight: '800', color: G.ink, fontSize: 17 }}>Stock Items ({g.rows.length})</Text></View>
+                    {g.rows.map((r, k) => {
+                      const sold = r.status === 'sold';
+                      const idLabel = phone ? 'IMEI No' : tv ? 'Serial No' : 'Qty';
+                      const idValue = phone ? (r.imei || 'Not entered') : tv ? (r.serial || '-') : String(r.qty > 0 ? r.qty : 1);
+                      return (
+                        // one stock item: number, IMEI, price, In Stock / Sold, and its delete icon; tap the row to open it
+                        <TouchableOpacity key={r.id} activeOpacity={0.75} onPress={() => setOpenKey({ key: g.key, id: r.id })}
+                          style={[sk.unit, k === g.rows.length - 1 && { borderBottomWidth: 0 }]}>
+                          <View style={sk.unitNo}><Text style={{ color: G.ink, fontWeight: '800', fontSize: 17 }}>{k + 1}</Text></View>
+                          <View style={[{ flex: 1.7, paddingLeft: 12 }, sk.cellLine]}>
                             <Text style={sk.cellLabel}>{idLabel}</Text>
-                            <Text style={[sk.cellValue, phone && !r.imei && { color: '#B26A00' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{idValue}</Text>
+                            <Text style={[sk.cellValue, phone && !r.imei && { color: '#B26A00' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{idValue}</Text>
                           </View>
-                          <View style={[{ flex: 1.2, paddingLeft: 10 }, sk.cellLine]}>
-                            <Text style={sk.cellLabel}>Purchase Price</Text>
-                            <Text style={sk.cellValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{rupee(r.cost)}</Text>
+                          <View style={{ flex: 1.1, paddingLeft: 8 }}>
+                            <Text style={sk.cellLabel}>Price</Text>
+                            <Text style={sk.cellValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{rupee(sellOf(r))}</Text>
+                          </View>
+                          <View style={[sk.status, sold && { backgroundColor: '#FDECEA' }]}>
+                            <Text style={{ color: sold ? C.warn : G.green, fontWeight: '800', fontSize: 14 }}>{sold ? 'Sold' : 'In Stock'}</Text>
                           </View>
                           <TouchableOpacity onPress={() => removeUnit(r)} accessibilityLabel="Delete this item" hitSlop={8} style={sk.icon}>
                             <TrashIcon color={C.warn} size={20} />
                           </TouchableOpacity>
-                        </View>
-                        <View style={[sk.chip, { marginLeft: 52 }, sold && { backgroundColor: '#FDECEA' }]}>
-                          <Text style={{ color: sold ? C.warn : G.green, fontWeight: '700', fontSize: 13 }}>{sold ? 'Sold' : 'In stock'}</Text>
-                        </View>
-                      </TouchableOpacity>
-                    );
-                  })}
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
                 </View>
               )}
             </View>
@@ -491,12 +527,16 @@ export default function InventoryScreen({ route }) {
           onPatch={saveFromItem} onRemove={removeOne} onClose={() => setOpenKey(null)} title="Stock item" />
       )}
       <Scanner visible={!!scan} want={scan} onClose={() => setScan(null)} hint={HINTS[scan]} accept={accept} onScan={onScanned} />
-      <OcrScanner visible={ocr} onClose={() => setOcr(false)} onResult={onOcr} />
+      <OcrScanner visible={!!ocr} only={ocr && ocr !== 'all' ? [ocr] : null} onClose={() => setOcr(null)} onResult={onOcr} />
     </View>
   );
 }
 
 const sk = StyleSheet.create({
+  subRow: { backgroundColor: '#E6F4EA', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10, marginBottom: 8 },
+  accHead: { flexDirection: 'row', alignItems: 'center', minHeight: 28 },
+  subLabel: { fontSize: 15, fontWeight: '700', color: '#14213D' },
+  subChev: { fontSize: 16, color: '#0E5A3C', paddingHorizontal: 6 },
   formTop: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, borderRadius: 10, paddingVertical: 8, paddingLeft: 14, paddingRight: 8, marginBottom: 10 },
   formTitle: { flex: 1, fontSize: 18, fontWeight: '800', color: G.ink },
   cancelBtn: { paddingHorizontal: 10, paddingVertical: 4 },
@@ -512,15 +552,17 @@ const sk = StyleSheet.create({
   groupHead: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, padding: 14, borderLeftWidth: 5, borderLeftColor: G.green },
   unitsPill: { backgroundColor: G.greenBg, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 5, marginLeft: 8 },
   groupCost: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.soft, borderRadius: 10, padding: 12, marginBottom: 10 },
-  subHead: { backgroundColor: G.head, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 8 },
-  unit: { borderWidth: 1, borderColor: G.line, borderRadius: 10, padding: 10, marginBottom: 8 },
-  unitNo: { width: 42, alignItems: 'center', backgroundColor: G.greenBg, borderRadius: 8, paddingVertical: 4, marginRight: 10 },
+  subHead: { backgroundColor: G.head, paddingHorizontal: 14, paddingVertical: 10 },
+  groupTotal: { fontSize: 20, fontWeight: '800', color: '#1B7A3E', maxWidth: 150, marginRight: 4 },
+  itemsBox: { borderWidth: 1, borderColor: G.line, borderRadius: 10, overflow: 'hidden' },
+  unit: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderColor: G.line, paddingVertical: 12, paddingHorizontal: 10, backgroundColor: '#fff' },
+  unitNo: { width: 40, alignItems: 'center', backgroundColor: G.greenBg, borderRadius: 8, paddingVertical: 6, marginRight: 10 },
   chip: { alignSelf: 'flex-start', backgroundColor: G.greenBg, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 2, marginTop: 6 },
-  status: { alignSelf: 'flex-start', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 4, marginTop: 10 },
+  status: { backgroundColor: '#DDF3E2', borderRadius: 10, paddingVertical: 6, marginLeft: 6, width: 84, alignItems: 'center' },
   strip: { flexDirection: 'row', backgroundColor: '#F2F5F3', borderRadius: 8, marginTop: 10, paddingVertical: 8 },
   cell: { paddingHorizontal: 7 },
   cellLine: { borderLeftWidth: 1, borderColor: G.line },
-  cellLabel: { color: G.mute, fontSize: 11 },
-  cellValue: { color: G.ink, fontSize: 13, fontWeight: '800', marginTop: 2 },
+  cellLabel: { color: G.mute, fontSize: 13 },
+  cellValue: { color: G.ink, fontSize: 15, fontWeight: '800', marginTop: 2 },
   delete: { flex: 1, borderWidth: 1, borderColor: C.warn, backgroundColor: '#FDECEA', borderRadius: 6, alignItems: 'center', justifyContent: 'center', paddingVertical: 9 },
 });

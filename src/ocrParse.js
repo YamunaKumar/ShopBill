@@ -65,7 +65,9 @@ export function findColor(text) {
 }
 
 // ---- model ----
-const NOISE = /\b(mrp|imei|colou?r|ram|rom|storage|serial|s\/n|mfg|manufactur\w*|marketed|imported|made in|pvt|ltd|limited|plot|road|street|india|customer|care|www|warranty|price|inclusive|taxes|battery|charger|barcode|qty|date|address|contents)\b|@|\.com/i;
+// lines that are never the model: labels, addresses, and the safety / registration marks printed on boxes
+// ("IS 13252 / IEC 60950-1", "R-41012345", "BIS", "CM/L-...")
+const NOISE = /\b(mrp|imei|colou?r|ram|rom|storage|serial|s\/n|mfg|manufactur\w*|marketed|imported|made in|pvt|ltd|limited|plot|road|street|india|customer|care|www|warranty|price|inclusive|taxes|battery|charger|barcode|qty|date|address|contents|iec|bis|standard|conforms?|certified)\b|\bIS\s*:?\s*\d{4,5}\b|\bR-\d{6,}|\bCM\/L\b|@|\.com/i;
 
 // Tidy a model string: drop memory sizes and brackets, fix ALL CAPS.
 function tidy(s) {
@@ -102,7 +104,10 @@ export function findModel(text, brand) {
     }
   }
   if (!m) return '';
-  return brand && !m.toLowerCase().includes(brand.toLowerCase()) ? `${brand} ${m}` : m;
+  if (!brand) return m;
+  // the brand written the usual way ("vivo Y39 5G" -> "Vivo Y39 5G"), or put in front when missing
+  const at = m.toLowerCase().indexOf(brand.toLowerCase());
+  return at < 0 ? `${brand} ${m}` : m.slice(0, at) + brand + m.slice(at + brand.length);
 }
 
 // ---- RAM ----
@@ -209,6 +214,23 @@ export function findImeis(text) {
   return out;
 }
 
+// Serial number: the value after a "S/N", "SN", "Serial No" or "Serial Number" label (same line, or the next line).
+// It must have a digit and be 6 to 24 letters/digits; an IMEI (15 digits) is not taken as the serial.
+const SERIAL_LABEL = /\b(?:S\s*\/\s*N|SN|SR\.?\s*NO|Serial\s*(?:No\.?|Number|#)?)(?![A-Za-z])\s*[:.#\-]?\s*/i;
+const serialOk = v => /^[A-Z0-9]{6,24}$/.test(v) && /\d/.test(v) && !/^\d{15}$/.test(v);
+export function findSerial(text) {
+  const ls = lines(text);
+  for (let i = 0; i < ls.length; i++) {
+    const m = SERIAL_LABEL.exec(ls[i]);
+    if (!m) continue;
+    const after = ls[i].slice(m.index + m[0].length).replace(/[^A-Za-z0-9 ]/g, ' ').trim().toUpperCase();
+    const cand = [after.split(/\s+/)[0], after.replace(/\s+/g, ''), (ls[i + 1] || '').toUpperCase().replace(/[^A-Z0-9]/g, '')];
+    const hit = cand.find(v => v && serialOk(v));
+    if (hit) return hit;
+  }
+  return '';
+}
+
 export function parseBoxText(text) {
   const t = String(text || '');
   const brand = findBrand(t);
@@ -217,5 +239,5 @@ export function parseBoxText(text) {
   const rest = findImeis(t).filter(x => x !== lab.imei && x !== lab.imei2);
   const imei = lab.imei || rest.shift() || '';
   const imei2 = lab.imei2 || rest.shift() || '';
-  return { brand, model: findModel(t, brand), color: findColor(t), ram: findRam(t), storage: findStorage(t), mrp: findMrp(t), imei, imei2 };
+  return { brand, model: findModel(t, brand), color: findColor(t), ram: findRam(t), storage: findStorage(t), mrp: findMrp(t), imei, imei2, serial: findSerial(t) };
 }
