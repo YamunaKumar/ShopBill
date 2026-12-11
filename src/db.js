@@ -202,7 +202,9 @@ export async function createPurchase({ shop: shopArg, supplier, invoiceNo, irn, 
     } else {
       sup = { id: (await d.runAsync('INSERT INTO suppliers(name,gstin,address,phone,state_code) VALUES(?,?,?,?,?)', [supplier.name, g, supplier.address, supplier.phone, sc])).lastInsertRowId };
     }
-    const dup = await d.getFirstAsync('SELECT id FROM purchases WHERE supplier_id=? AND invoice_no=?', [sup.id, invoiceNo]);
+    // the invoice number is optional (items typed by hand): an empty one is saved as NULL, which is never a duplicate
+    invoiceNo = (invoiceNo || '').trim() || null;
+    const dup = invoiceNo && await d.getFirstAsync('SELECT id FROM purchases WHERE supplier_id=? AND invoice_no=?', [sup.id, invoiceNo]);
     if (dup) throw new Error(`Invoice ${invoiceNo} from this supplier is already entered.`);
     const inter = sc !== String(shop.gstin).slice(0, 2);
     let gross = 0, taxable = 0;

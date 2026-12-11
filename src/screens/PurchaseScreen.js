@@ -9,6 +9,7 @@ import ImportGroup, { TrashIcon } from '../ImportGroup';
 import SubcatChips from '../SubcatChips';
 import { Badge, Chevron, G, GSection, Tile } from '../InvoiceUI';
 import Scanner from '../Scanner';
+import OcrScanner from '../OcrScanner';
 import ShopPicker from '../ShopPicker';
 import { pickPdf, readInvoiceRows, parseInvoiceRows } from '../pdfImport';
 import { useShop } from '../useShop';
@@ -33,6 +34,7 @@ export default function PurchaseScreen() {
   const [rows, setRows] = useState([]);
   const [ln, setLn] = useState(blankLine);
   const [scan, setScan] = useState(null);
+  const [ocr, setOcr] = useState(false); // box label scan for a phone typed by hand
   const [saving, setSaving] = useState(false);
   const [mfr, setMfr] = useState('');
   const [eanMsg, setEanMsg] = useState('');
@@ -96,7 +98,7 @@ export default function PurchaseScreen() {
   const setHead = k => v => setH(x => ({ ...x, [k]: v }));
   const setL = k => v => setLn(x => ({ ...x, [k]: v }));
   // the selling price starts as the purchase rate (incl. GST) and follows it until it is typed
-  const setLRate = v => setLn(x => ({ ...x, rate: v, price: x.priceTyped ? x.price : v }));
+  const setLRate = v => setLn(x => ({ ...x, rate: v, price: v })); // a new purchase price is also the selling price (change it after)
   const setLPrice = v => setLn(x => ({ ...x, price: v, priceTyped: true }));
   const isPhone = ln.category === 'phone';
   const isTv = ln.category === 'tv';
@@ -143,18 +145,30 @@ export default function PurchaseScreen() {
     setLn({ ...blankLine, category: ln.category, subcategory: ln.subcategory, hsn: ln.hsn, gst_rate: ln.gst_rate });
     setEanMsg(''); setFound(null);
   };
+  // box label read: fill what was found (IMEI 1 / 2, model, brand, colour, RAM, storage, MRP); everything stays editable
+  const onOcr = (p, text) => {
+    setOcr(false);
+    if (!p) return Alert.alert('Could not read the label', `${text || 'Unknown error'}\n\nTry again in better light, or type the details.`);
+    const map = [['imei', 'imei', 'IMEI 1'], ['imei2', 'imei2', 'IMEI 2'], ['name', 'model', 'model'], ['brand', 'brand', 'brand'],
+      ['color', 'color', 'colour'], ['ram', 'ram', 'RAM'], ['storage', 'storage', 'storage'], ['mrp', 'mrp', 'MRP']].filter(([, k]) => p[k]);
+    const got = map.map(([, , label]) => label);
+    setLn(x => ({ ...x, ...Object.fromEntries(map.map(([field, k]) => [field, p[k]])) }));
+    if (got.length) Alert.alert('Label read', `Filled: ${got.join(', ')}. Please check them.`);
+    else Alert.alert('Nothing recognised', 'No IMEI, model, RAM or storage was found. Try again closer and in better light, or type the details.');
+  };
   // ✕ / Cancel on the by-hand entry: clear what was typed and fold it back to the "Add an item by hand" button
   const cancelEntry = () => { setLn(blankLine); setEanMsg(''); setScan(null); setHideEntry(true); };
   const addLine = () => {
     const rate = Number(ln.rate), qty = oneEach ? 1 : parseInt(ln.qty, 10);
     if (!ln.name.trim()) return Alert.alert(oneEach ? 'Enter the model name' : 'Enter the item name');
-    if (isTv && !ln.serial.trim()) return Alert.alert('Enter the serial number', 'Each TV is tracked by its serial number.');
-    if (ln.serial.trim() && rows.some(r => r.serial === ln.serial.trim())) return Alert.alert('Serial number already on this invoice');
-    if (!(rate > 0)) return Alert.alert('Enter the rate (including tax) from the invoice');
+    if (isTv && !ln.serial.trim()) return Alert.alert('Enter the IMEI / serial number', 'Each TV is tracked by its number.');
+    if (ln.serial.trim() && rows.some(r => r.serial === ln.serial.trim())) return Alert.alert('This IMEI / serial number is already on this invoice');
+    if (!(rate > 0)) return Alert.alert('Enter the purchase price (including tax)');
     if (!(qty >= 1)) return Alert.alert('Quantity must be 1 or more');
     if (Number(ln.disc) < 0 || Number(ln.disc) >= rate * qty) return Alert.alert('Check the discount', 'The discount must be less than the item amount.');
     const i1 = ln.imei.trim(), i2 = ln.imei2.trim();
-    if (isPhone && !validEan(ln.ean)) return Alert.alert('Enter the EAN', 'Phones need the EAN (8 to 13 digits) printed on the supplier invoice or the box.');
+    // EAN and HSN are optional when typing an item by hand; a typed EAN must still look right
+    if (ln.hsn.trim() && !/^\d{4,8}$/.test(ln.hsn.trim())) return Alert.alert('Check the HSN', 'The HSN should be 4 to 8 digits, or leave it empty.');
     if (ln.ean && !validEan(ln.ean)) return Alert.alert('Check the EAN', 'An EAN has 8 to 13 digits (usually 13).');
     if (isPhone && !i1) return Alert.alert('Enter IMEI 1', 'Phones are tracked by IMEI. On the supplier invoice it is usually printed as "Batch".');
     if (i1 && i1 === i2) return Alert.alert('IMEI 1 and IMEI 2 are the same');
@@ -265,7 +279,7 @@ export default function PurchaseScreen() {
     const sh = await d.getFirstAsync('SELECT * FROM shops WHERE id=?', [pu.shop_id]);
     setView({ p: pu, shop: sh });
     setH({ supplierName: (sup && sup.name) || '', gstin: (sup && sup.gstin) || '', address: (sup && sup.address) || '', phone: (sup && sup.phone) || '',
-      invoiceNo: pu.invoice_no, irn: pu.irn || '', total: String(pu.total) });
+      invoiceNo: pu.invoice_no || '', irn: pu.irn || '', total: String(pu.total) });
     setPdate(fmtInput(new Date(pu.purchase_date)));
     setRows((savedRows[pu.id] || []).map(r => ({ ...r })));
     setImported(false); setImportNote([]); setImportInfo(''); setInvBuyer(null); setKnownSup(sup);
@@ -305,7 +319,7 @@ export default function PurchaseScreen() {
   ]);
   // trash on a saved supplier invoice: the invoice and the stock it added are deleted (refused if any of it was sold)
   const askDeletePurchase = pu => Alert.alert('Delete supplier invoice',
-    `Are you sure you want to delete invoice ${pu.invoice_no}? Its items are taken out of stock too.`, [
+    `Are you sure you want to delete invoice ${pu.invoice_no || '(no number)'}? Its items are taken out of stock too.`, [
       { text: 'No', style: 'cancel' },
       { text: 'Yes', style: 'destructive', onPress: async () => {
         try { await deletePurchase(pu.id); reset(); await load(); } catch (e) { Alert.alert('Cannot delete', String(e.message)); }
@@ -322,7 +336,6 @@ export default function PurchaseScreen() {
     if (!iso) return Alert.alert('Check the purchase date', 'Use the format YYYY-MM-DD HH:mm, for example 2026-11-30 14:30.');
     if (!h.supplierName.trim()) return Alert.alert('Enter the supplier name');
     if (!GSTIN.test(h.gstin)) return Alert.alert('Check the supplier GST number', 'It should be 15 characters, like 33ABCDE1234F1Z5.');
-    if (!h.invoiceNo.trim()) return Alert.alert('Enter the supplier invoice number');
     if (!rows.length) return Alert.alert('Add at least one item');
     const noName = rows.find(r => !(r.name || '').trim());
     if (noName) return Alert.alert('Enter the model name', 'An item on this invoice has no name.');
@@ -392,7 +405,7 @@ export default function PurchaseScreen() {
                       <TouchableOpacity activeOpacity={0.8} onPress={() => openSaved(pu)} style={pg.invHead}>
                         <View style={{ flex: 1 }}>
                           <Text style={{ color: G.ink, fontWeight: '800', fontSize: 16 }}>{pu.sname}</Text>
-                          <Text style={{ color: G.mute, fontSize: 13 }}>Invoice {pu.invoice_no} {'\u00B7'} {fmtShow(pu.purchase_date)}</Text>
+                          <Text style={{ color: G.mute, fontSize: 13 }}>Invoice {pu.invoice_no || '(no number)'} {'\u00B7'} {fmtShow(pu.purchase_date)}</Text>
                         </View>
                         <TouchableOpacity onPress={() => askDeletePurchase(pu)} accessibilityLabel="Delete this supplier invoice" hitSlop={10}
                           style={{ paddingHorizontal: 8, paddingVertical: 4 }}>
@@ -503,8 +516,7 @@ export default function PurchaseScreen() {
         {editInv ? (
           <View style={{ padding: 12 }}>
             <DateTimeField label="Purchase date and time (main date)" value={pdate} onChange={setPdate} />
-            <Field label="Supplier invoice number" value={h.invoiceNo} onChangeText={setHead('invoiceNo')} autoCapitalize="characters" />
-            <Field label="IRN (e-invoice, optional)" value={h.irn} onChangeText={setHead('irn')} />
+            <Field label="Supplier invoice number (optional)" value={h.invoiceNo} onChangeText={setHead('invoiceNo')} autoCapitalize="characters" />
             <Field label="Invoice total from the supplier invoice (to check)" value={h.total} onChangeText={setHead('total')} keyboardType="decimal-pad" />
           </View>
         ) : (
@@ -563,17 +575,31 @@ export default function PurchaseScreen() {
             <Text style={pg.entryX}>{'✕'}</Text>
           </TouchableOpacity>
         </View>
-        <Segmented value={ln.category} options={CATEGORIES} onSelect={switchCat} />
+        <Segmented value={ln.category} options={CATEGORIES} onSelect={switchCat} gap={10} />
         {ln.category === 'accessory' && (
           <View>
             <Text style={s.label}>Accessory type</Text>
             <SubcatChips value={ln.subcategory} onSelect={x => { setL('subcategory')(x); applyType('accessory', x); }} />
           </View>
         )}
-        <View style={s.row}>
-          <Field style={{ flex: 1, marginRight: 8 }} label={isPhone ? 'EAN (required for phones)' : 'EAN'} value={ln.ean} onChangeText={onEan} keyboardType="number-pad" />
-          <Btn title="Scan" kind="ghost" onPress={() => setScan('ean')} style={{ marginTop: 8 }} />
-        </View>
+        {/* accessories: EAN barcode; phones: IMEI 1; TVs: IMEI / serial number */}
+        {isPhone && <Btn title="Scan box label (auto-fill IMEI, model, RAM, storage)" kind="ghost" onPress={() => setOcr(true)} style={{ marginBottom: 8 }} />}
+        {isPhone ? (
+          <View style={s.row}>
+            <Field style={{ flex: 1, marginRight: 8 }} label="IMEI no (Batch on invoice)" value={ln.imei} onChangeText={setL('imei')} keyboardType="number-pad" />
+            <Btn title="Scan" kind="ghost" onPress={() => setScan('imei')} style={{ marginTop: 8 }} />
+          </View>
+        ) : isTv ? (
+          <View style={s.row}>
+            <Field style={{ flex: 1, marginRight: 8 }} label="IMEI / Serial no" value={ln.serial} onChangeText={setL('serial')} autoCapitalize="characters" />
+            <Btn title="Scan" kind="ghost" onPress={() => setScan('serial')} style={{ marginTop: 8 }} />
+          </View>
+        ) : (
+          <View style={s.row}>
+            <Field style={{ flex: 1, marginRight: 8 }} label="EAN (optional)" value={ln.ean} onChangeText={onEan} keyboardType="number-pad" />
+            <Btn title="Scan" kind="ghost" onPress={() => setScan('ean')} style={{ marginTop: 8 }} />
+          </View>
+        )}
         {!!eanMsg && <Text style={{ color: C.main, marginBottom: 8 }}>{eanMsg}</Text>}
         <Field label={oneEach ? 'Model name' : 'Item name'} value={ln.name} onChangeText={setL('name')} />
         <View style={s.row}>
@@ -592,28 +618,21 @@ export default function PurchaseScreen() {
               {RAM_OPTIONS.map(r => <Chip key={r} title={r} on={ln.ram === r} onPress={() => setL('ram')(ln.ram === r ? '' : r)} />)}
             </ScrollView>
             <View style={s.row}>
-              <Field style={{ flex: 1, marginRight: 8 }} label="IMEI 1 (Batch on invoice)" value={ln.imei} onChangeText={setL('imei')} keyboardType="number-pad" />
-              <Btn title="Scan" kind="ghost" onPress={() => setScan('imei')} style={{ marginTop: 8 }} />
-            </View>
-            <View style={s.row}>
               <Field style={{ flex: 1, marginRight: 8 }} label="IMEI 2 (dual SIM)" value={ln.imei2} onChangeText={setL('imei2')} keyboardType="number-pad" />
               <Btn title="Scan" kind="ghost" onPress={() => setScan('imei2')} style={{ marginTop: 8 }} />
             </View>
           </View>
         )}
-        <Field label={isTv ? 'Serial number (required for TVs)' : 'Serial number'} value={ln.serial} onChangeText={setL('serial')} autoCapitalize="characters" />
         <View style={s.row}>
-          <Field style={{ flex: 1, marginRight: 8 }} label="HSN" value={ln.hsn} onChangeText={setL('hsn')} />
           <Field style={{ flex: 1, marginRight: 8 }} label="GST %" value={ln.gst_rate} onChangeText={setL('gst_rate')} keyboardType="decimal-pad" />
           {oneEach
             ? <Field style={{ flex: 1 }} label="Qty" value="1" editable={false} />
             : <Field style={{ flex: 1 }} label="Qty" value={ln.qty} onChangeText={v => setL('qty')(v.replace(/\D/g, ''))} keyboardType="number-pad" />}
         </View>
         <View style={s.row}>
-          <Field style={{ flex: 1, marginRight: 8 }} label="Rate incl. tax (per item)" value={ln.rate} onChangeText={setLRate} keyboardType="decimal-pad" />
+          <Field style={{ flex: 1, marginRight: 8 }} label="Purchase price (incl. tax)" value={ln.rate} onChangeText={setLRate} keyboardType="decimal-pad" />
           <Field style={{ flex: 1 }} label="Selling price" value={ln.price} onChangeText={setLPrice} keyboardType="decimal-pad" />
         </View>
-        <Field label="Discount on this item (Rs, optional)" value={ln.disc} onChangeText={setL('disc')} keyboardType="decimal-pad" />
         <View style={s.row}>
           <Btn title="Add item to invoice" onPress={addLine} style={{ flex: 2, marginRight: 8 }} />
           <Btn title="Cancel" kind="ghost" onPress={cancelEntry} style={{ flex: 1 }} />
@@ -655,8 +674,9 @@ export default function PurchaseScreen() {
         <ImportGroup items={(groups.find(([g]) => g === openGroup) || [null, null])[1]} allRows={rows}
           onPatch={viewing ? persistPatch : patchRows} onRemove={removeRow} canDelete={!viewing} lockQty={!!viewing} onClose={() => setOpenGroup(null)} />
       )}
-      <Scanner visible={!!scan} onClose={() => setScan(null)} hint={scan === 'ean' ? 'Point at the EAN barcode (13 digits)' : 'Point at the IMEI barcode (15 digits)'}
-        accept={scan === 'ean' ? (v => /^\d{8,13}$/.test(v)) : (v => /^\d{14,16}$/.test(v))}
+      <OcrScanner visible={ocr} onClose={() => setOcr(false)} onResult={onOcr} />
+      <Scanner visible={!!scan} want={scan} onClose={() => setScan(null)} hint={scan === 'ean' ? 'Point at the EAN barcode (13 digits)' : scan === 'serial' ? 'Point at the IMEI / serial number barcode' : 'Point at the IMEI barcode (15 digits)'}
+        accept={scan === 'ean' ? (v => /^\d{8,13}$/.test(v)) : scan === 'serial' ? (v => v.length >= 4) : (v => /^\d{14,16}$/.test(v))}
         onScan={v => { const k = scan; setScan(null); if (k === 'ean') onEan(v); else setL(k)(v); }} />
     </ScrollView>
   );

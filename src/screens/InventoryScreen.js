@@ -184,7 +184,10 @@ export default function InventoryScreen({ route }) {
     if (p.model) { n.name = p.model; got.push('model'); }
     if (p.color) { n.color = p.color; got.push('colour'); }
     if (p.ram) { n.ram = p.ram; got.push('RAM'); }
+    if (p.storage) { n.storage = p.storage; got.push('storage'); }
     if (p.mrp) { n.mrp = p.mrp; got.push('MRP'); }
+    if (isPhone && p.imei) { n.imei = p.imei; got.push('IMEI 1'); }
+    if (isPhone && p.imei2) { n.imei2 = p.imei2; got.push('IMEI 2'); }
     setF(n);
     if (got.length) Alert.alert('Label read', `Filled: ${got.join(', ')}. Please check and correct anything that looks wrong.`);
     else if (!text) Alert.alert('No text found', 'The camera did not pick up any text. Use the torch, tap the text to focus, and try again.');
@@ -290,7 +293,7 @@ export default function InventoryScreen({ route }) {
               {isPhone ? (
                 <View>
                   <Btn title="Scan box label (auto-fill)" kind="ghost" onPress={() => setOcr(true)} style={{ marginBottom: 6 }} />
-                  <Text style={[s.mute, { marginBottom: 8 }]}>Fills brand, model, colour, RAM and MRP. You can edit all of them.</Text>
+                  <Text style={[s.mute, { marginBottom: 8 }]}>Fills IMEI 1, IMEI 2, brand, model, colour, RAM, storage and MRP. You can edit all of them.</Text>
                   {!!raw && (
                     <Text style={[s.mute, { marginBottom: 10 }]} numberOfLines={rawOpen ? undefined : 2} onPress={() => setRawOpen(!rawOpen)}>
                       Text read from label (tap to {rawOpen ? 'hide' : 'see all'}): {raw}
@@ -375,7 +378,7 @@ export default function InventoryScreen({ route }) {
 
           <View style={{ height: 30 }} />
         </ScrollView>
-        <Scanner visible={!!scan} onClose={() => setScan(null)} hint={HINTS[scan]} accept={accept} onScan={onScanned} />
+        <Scanner visible={!!scan} want={scan} onClose={() => setScan(null)} hint={HINTS[scan]} accept={accept} onScan={onScanned} />
         <OcrScanner visible={ocr} onClose={() => setOcr(false)} onResult={onOcr} />
       </View>
     );
@@ -487,7 +490,7 @@ export default function InventoryScreen({ route }) {
         <ImportGroup items={openRows.map(asRow)} allRows={items.map(asRow)}
           onPatch={saveFromItem} onRemove={removeOne} onClose={() => setOpenKey(null)} title="Stock item" />
       )}
-      <Scanner visible={!!scan} onClose={() => setScan(null)} hint={HINTS[scan]} accept={accept} onScan={onScanned} />
+      <Scanner visible={!!scan} want={scan} onClose={() => setScan(null)} hint={HINTS[scan]} accept={accept} onScan={onScanned} />
       <OcrScanner visible={ocr} onClose={() => setOcr(false)} onResult={onOcr} />
     </View>
   );

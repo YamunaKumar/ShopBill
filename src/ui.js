@@ -39,11 +39,11 @@ export const Chip = ({ title, on, onPress }) => (
   </TouchableOpacity>
 );
 // Two-or-more option switch (e.g. Phone | Accessories). options: [{ id, label }]
-export const Segmented = ({ value, options, onSelect }) => (
+export const Segmented = ({ value, options, onSelect, gap = 0 }) => (
   <View style={{ flexDirection: 'row', backgroundColor: '#E3E8E6', borderRadius: 8, padding: 3, marginBottom: 12 }}>
-    {options.map(o => (
+    {options.map((o, i) => (
       <TouchableOpacity key={o.id} onPress={() => onSelect(o.id)} accessibilityRole="button"
-        style={{ flex: 1, paddingVertical: 9, borderRadius: 6, alignItems: 'center', backgroundColor: value === o.id ? C.btn : 'transparent' }}>
+        style={{ flex: 1, marginLeft: i ? gap : 0, paddingVertical: 9, borderRadius: 6, alignItems: 'center', backgroundColor: value === o.id ? C.btn : 'transparent' }}>
         <Text style={{ fontWeight: '700', color: value === o.id ? '#fff' : C.ink }}>{o.label}</Text>
       </TouchableOpacity>
     ))}
