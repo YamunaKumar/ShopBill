@@ -1,6 +1,14 @@
 import React, { useState } from 'react';
-import { Modal, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Modal, Text, TouchableOpacity, View } from 'react-native';
 import { C } from './ui';
+import { signOut } from './sync';
+
+// Log out (last in the menu, 2026-12-11): asks Yes/No, then back to the login page (App.js listens to onSignedOut).
+// The data stays on this device; the next sign-in of the same account syncs it again.
+const askLogout = () => Alert.alert('Log out', 'Log out of ShopBill on this device?', [
+  { text: 'No', style: 'cancel' },
+  { text: 'Yes', style: 'destructive', onPress: () => { signOut().catch(e => Alert.alert('Could not log out', String((e && e.message) || e))); } },
+]);
 
 export const MENU = [
   ['Home', 'Home'], ['Bill', 'New bill'], ['Stock', 'Stock'], ['Transfers', 'Stock transfer'],['Buyers', 'Customers'], ['Invoices', 'Invoices'], ['Reports', 'Reports'], ['Shop', 'Shop'], ['Cloud', 'Cloud sync'],
@@ -24,6 +32,11 @@ export function MenuButton({ navigation, current, color = C.ink }) {
                 <Text style={{ fontSize: 16, color: C.ink, fontWeight: current === name ? '700' : '400' }}>{label}</Text>
               </TouchableOpacity>
             ))}
+            <View style={{ height: 1, backgroundColor: C.line, marginVertical: 8, marginHorizontal: 20 }} />
+            <TouchableOpacity onPress={() => { setOpen(false); askLogout(); }} accessibilityLabel="Log out"
+              style={{ paddingVertical: 14, paddingHorizontal: 20 }}>
+              <Text style={{ fontSize: 16, color: C.warn, fontWeight: '700' }}>Log out</Text>
+            </TouchableOpacity>
           </View>
         </TouchableOpacity>
       </Modal>

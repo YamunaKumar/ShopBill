@@ -11,12 +11,14 @@ import { Btn, cleanAmount, s, C } from './ui';
 // 3) The values found (IMEI 1, IMEI 2, model, RAM, storage, colour, MRP) are shown with the photo:
 //    "Use this" fills the form, "Take again" goes back to the camera. No camera: a message, the details are typed.
 // only: e.g. ['imei2'] = the Scan button next to one field; just that value is looked for, shown and returned.
+// anyOne: with several `only` fields (search: IMEI 1, IMEI 2, serial) one found value is enough.
+// noEdit: no ✎ on the values read (billing and stock search: the number is used as read, 2026-12-11).
 const hasCamera = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 const FIELDS = [['imei', 'IMEI 1'], ['imei2', 'IMEI 2'], ['serial', 'Serial No'], ['brand', 'Brand'], ['model', 'Model'], ['ram', 'RAM'], ['storage', 'Storage'], ['color', 'Colour'], ['mrp', 'Selling price (MRP)']];
 const FRAME = { x: 0.06, y: 0.1, w: 0.88, h: 0.8 }; // the red frame, as a part of the camera picture
 const RED = '#E53935';
 
-export default function OcrScanner({ visible, onResult, onClose, only }) {
+export default function OcrScanner({ visible, onResult, onClose, only, anyOne, noEdit }) {
   const fields = only && only.length ? FIELDS.filter(([k]) => only.includes(k)) : FIELDS;
   const names = fields.map(([, l]) => l).join(', ');
   const camOk = hasCamera();
@@ -73,7 +75,7 @@ export default function OcrScanner({ visible, onResult, onClose, only }) {
     const keep = fields.map(([k]) => k);
     const pick = x => Object.fromEntries(keep.map(k => [k, x[k] || '']));
     const { p, raw } = only && only.length
-      ? await readLabel(photo, crop, parseBoxText, x => keep.every(k => x[k]))
+      ? await readLabel(photo, crop, parseBoxText, x => (anyOne ? keep.some(k => x[k]) : keep.every(k => x[k])))
       : await readLabel(photo, crop, parseBoxText);
     setShot({ url, raw, p: pick(p) }); setEditKey(null);
   };
@@ -106,7 +108,13 @@ export default function OcrScanner({ visible, onResult, onClose, only }) {
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'center', alignItems: 'center', padding: 16 }}>
         <View style={{ backgroundColor: '#fff', borderRadius: 12, padding: 18, width: '100%', maxWidth: 560, maxHeight: '96%', overflow: 'auto' }}>
-          <Text style={{ fontSize: 18, fontWeight: '800', color: C.ink, marginBottom: 6 }}>{only && only.length ? `Scan ${names}` : 'Label scan'}</Text>
+          {/* title with a ✕ at the top right that closes the scanner */}
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', marginBottom: 6 }}>
+            <Text style={{ flex: 1, fontSize: 18, fontWeight: '800', color: C.ink }}>{only && only.length ? `Scan ${names}` : 'Label scan'}</Text>
+            <TouchableOpacity onPress={onClose} hitSlop={10} accessibilityLabel="Close scanner" style={{ paddingLeft: 12 }}>
+              <Text style={{ fontSize: 22, lineHeight: 24, color: C.mute }}>{'✕'}</Text>
+            </TouchableOpacity>
+          </View>
           {!camOk && !shot ? (
             <View>
               <Text style={[s.mute, { marginBottom: 12 }]}>No camera was found on this computer. Choose a photo of the box label, or type the details.</Text>
@@ -131,9 +139,11 @@ export default function OcrScanner({ visible, onResult, onClose, only }) {
                       ) : (
                         <Text style={{ color: '#1B7A3E', fontSize: 15, flex: 1 }}>{shot.p[k]}</Text>
                       )}
-                      <TouchableOpacity onPress={() => setEditKey(editKey === k ? null : k)} hitSlop={8} accessibilityLabel={`Edit ${label}`} style={{ paddingHorizontal: 8 }}>
-                        <Text style={{ fontSize: 20, color: '#0E5A3C' }}>{'✎'}</Text>
-                      </TouchableOpacity>
+                      {!noEdit && (
+                        <TouchableOpacity onPress={() => setEditKey(editKey === k ? null : k)} hitSlop={8} accessibilityLabel={`Edit ${label}`} style={{ paddingHorizontal: 8 }}>
+                          <Text style={{ fontSize: 20, color: '#0E5A3C' }}>{'✎'}</Text>
+                        </TouchableOpacity>
+                      )}
                       <TouchableOpacity hitSlop={8} accessibilityLabel={`Delete ${label}`} style={{ paddingHorizontal: 6 }}
                         onPress={() => Alert.alert(`Remove ${label}?`, `"${shot.p[k]}" will not be filled in.`, [
                           { text: 'No', style: 'cancel' }, { text: 'Yes', style: 'destructive', onPress: () => { setVal(k)(''); setEditKey(null); } }])}>

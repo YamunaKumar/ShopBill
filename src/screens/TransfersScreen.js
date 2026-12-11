@@ -1,7 +1,9 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { db } from '../db';
+import { clearTransfers, db } from '../db';
+import { currentMember } from '../sync';
+import { TrashIcon } from '../ImportGroup';
 import { G } from '../InvoiceUI';
 import { Btn, Dropdown, s, C } from '../ui';
 import { dmy } from './InvoicesScreen';
@@ -15,12 +17,21 @@ export default function TransfersScreen({ navigation }) {
   const [q, setQ] = useState('');
   const [shop, setShop] = useState('all');
 
+  const [tick, setTick] = useState(0); // read again after Clear history
+  const canClear = currentMember()?.role !== 'staff';
   useFocusEffect(useCallback(() => {
     db().then(d => d.getAllAsync(
       `SELECT t.*, f.name AS from_name, o.name AS to_name, COUNT(l.id) AS lines, COALESCE(SUM(l.qty),0) AS units
          FROM transfers t LEFT JOIN shops f ON f.id=t.from_shop LEFT JOIN shops o ON o.id=t.to_shop
          LEFT JOIN transfer_lines l ON l.transfer_id=t.id GROUP BY t.id ORDER BY t.id DESC`)).then(setList);
-  }, []));
+  }, [tick])); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // red trash in the history header: removes ALL transfers (after Yes); the stock itself does not move
+  const askClear = () => Alert.alert('Clear transfer history?',
+    `All ${list.length} stock transfer(s) will be deleted, on every device. Every item stays in the shop it is in now. This cannot be undone.`, [
+      { text: 'No', style: 'cancel' },
+      { text: 'Yes', style: 'destructive', onPress: () => clearTransfers().then(() => setTick(x => x + 1)).catch(e => Alert.alert('Could not clear', String((e && e.message) || e))) },
+    ]);
 
   const shops = useMemo(() => {
     const m = new Map();
@@ -43,7 +54,14 @@ export default function TransfersScreen({ navigation }) {
             <TextInput style={[s.input, { marginBottom: 10 }]} value={q} onChangeText={setQ}
               placeholder="Search by transfer no., shop or remarks" placeholderTextColor="#8A9692" />
             <Dropdown value={shop} options={shops} onSelect={setShop} />
-            <View style={st.head}><Text style={st.headT}>Transfer History ({shown.length})</Text></View>
+            <View style={st.head}>
+              <Text style={[st.headT, { flex: 1 }]}>Transfer History ({shown.length})</Text>
+              {canClear && list.length > 0 && (
+                <TouchableOpacity onPress={askClear} hitSlop={10} accessibilityLabel="Clear transfer history">
+                  <TrashIcon color={C.warn} size={20} />
+                </TouchableOpacity>
+              )}
+            </View>
           </View>}
         ListEmptyComponent={<Text style={[s.mute, { padding: 12 }]}>{list.length ? 'No transfers match.' : 'No stock transfers yet. Tap "New stock transfer" to move stock between your shops.'}</Text>}
         renderItem={({ item: t }) => {
@@ -67,7 +85,7 @@ export default function TransfersScreen({ navigation }) {
 }
 
 const st = StyleSheet.create({
-  head: { backgroundColor: G.head, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10, marginBottom: 10 },
+  head: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10, marginBottom: 10 },
   headT: { color: G.ink, fontSize: 16, fontWeight: '800' },
   card: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: G.line, padding: 12, marginBottom: 10 },
   no: { fontSize: 16, fontWeight: '800', color: G.ink, marginRight: 8 },

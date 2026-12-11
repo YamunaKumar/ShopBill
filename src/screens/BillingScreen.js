@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View, TextInput, Alert, TouchableOpacity } from 'react-native';
 import { db, createInvoice } from '../db';
 import { calc, money, printInvoice, shareInvoicePdf } from '../invoice';
-import Scanner from '../Scanner';
+import OcrScanner from '../OcrScanner';
 import ShopPicker from '../ShopPicker';
 import { useShop } from '../useShop';
 import { catLabel, isUnit, isUnitItem } from '../catalog';
@@ -84,11 +84,19 @@ export default function BillingScreen() {
     });
     setQ(''); setHits([]);
   };
-  const onScan = async code => {
+  // scan (2026-12-11): the phone label scan reads IMEI 1 / IMEI 2 / serial from the box; the item in stock with
+  // any of them is added to the bill
+  const onScan = async (p, text) => {
     setScan(false);
+    const codes = [...new Set([p && p.imei, p && p.imei2, p && p.serial].filter(Boolean).map(x => String(x).trim()))];
+    if (!codes.length) return Alert.alert('No IMEI or serial found', `${text ? 'Text was read, but' : 'No text was read, so'} no IMEI or serial number was found. Take the photo again closer, or type it in the search box.`);
     const d = await db();
-    const inv = await d.getFirstAsync("SELECT * FROM inventory WHERE status='in_stock' AND qty>0 AND (imei=? OR imei2=? OR serial=?)", [code, code, code]);
-    inv ? addItem(inv) : Alert.alert('Not in stock', `Nothing in stock matches ${code}. Add it under Stock first.`);
+    const qs = codes.map(() => '?').join(',');
+    const inv = await d.getFirstAsync(`SELECT * FROM inventory WHERE status='in_stock' AND qty>0 AND (imei IN (${qs}) OR imei2 IN (${qs}) OR serial IN (${qs}))`,
+      [...codes, ...codes, ...codes]);
+    if (inv) addItem(inv);
+    else Alert.alert('Not in stock', `Nothing in stock matches ${codes.join(' / ')}. Add it under Stock first.`);
+    return undefined;
   };
   // accessories only: quantity is limited to what is in stock (phones are always 1)
   const setQty = (i, q) => setLines(ls => ls.map((l, k) => (k === i ? { ...l, qty: Math.max(1, Math.min(l.inv.qty, q)) } : l)));
@@ -216,7 +224,7 @@ export default function BillingScreen() {
         </View>
       </View>
       <Btn title="Save invoice" onPress={save} style={{ marginBottom: 40 }} />
-      <Scanner visible={scan} onClose={() => setScan(false)} onScan={onScan} hint="Scan the IMEI or serial barcode on the box" />
+      <OcrScanner visible={scan} only={['imei', 'imei2', 'serial']} anyOne noEdit onClose={() => setScan(false)} onResult={onScan} />
       <ItemInfo item={info} onClose={() => setInfo(null)} />
     </ScrollView>
   );

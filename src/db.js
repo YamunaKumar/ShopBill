@@ -484,6 +484,17 @@ export async function createTransfer({ fromShop, toShop, date, remarks, items, r
   return { id, number };
 }
 
+// Clear the whole stock transfer history (Yamuna, 2026-12-11; owner only). Only the history goes: every item stays in
+// the shop it is in now. Deletes sync to the cloud. The ST/FY/0001 numbers are not reused.
+export async function clearTransfers() {
+  const d = await db();
+  await d.withTransactionAsync(async () => {
+    await d.runAsync('DELETE FROM transfer_lines');
+    await d.runAsync('DELETE FROM transfers');
+  });
+  kickSync();
+}
+
 // Undo a completed transfer: the same items go back, if they are still in stock in the shop they were sent to.
 export async function reverseTransfer(tid) {
   const d = await db();

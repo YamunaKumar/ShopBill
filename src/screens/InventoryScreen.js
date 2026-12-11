@@ -6,6 +6,9 @@ import { fmtInput, parseInput } from '../dt';
 import { INCH_OPTIONS, catLabel, isUnit, itemTypeOf, validEan } from '../catalog';
 import Scanner from '../Scanner';
 import OcrScanner from '../OcrScanner';
+
+// the search box scan looks for any of these on the box label
+const SEARCH_FIELDS = ['imei', 'imei2', 'serial'];
 import ShopPicker from '../ShopPicker';
 import { useShop } from '../useShop';
 import { Chevron, G } from '../InvoiceUI';
@@ -186,6 +189,13 @@ export default function InventoryScreen({ route }) {
   const onOcr = (p, text) => {
     const mode = ocr;
     setOcr(null);
+    // search box scan (2026-12-11): the phone label scan reads the IMEI / serial and searches for it
+    if (mode === 'search') {
+      const v = p && (p.imei || p.imei2 || p.serial);
+      if (!v) return Alert.alert('No IMEI or serial found', `${text ? 'Text was read, but' : 'No text was read, so'} no IMEI or serial number was found. Take the photo again closer, or type it.`);
+      setQ(v);
+      return undefined;
+    }
     if (mode && mode !== 'all') {
       const v = p && p[mode];
       const label = { imei: 'IMEI 1', imei2: 'IMEI 2', serial: 'Serial No' }[mode];
@@ -419,7 +429,7 @@ export default function InventoryScreen({ route }) {
           <View style={{ height: 30 }} />
         </ScrollView>
         <Scanner visible={!!scan} want={scan} onClose={() => setScan(null)} hint={HINTS[scan]} accept={accept} onScan={onScanned} />
-        <OcrScanner visible={!!ocr} only={ocr && ocr !== 'all' ? [ocr] : null} onClose={() => setOcr(null)} onResult={onOcr} />
+        <OcrScanner visible={!!ocr} only={ocr === 'search' ? SEARCH_FIELDS : ocr && ocr !== 'all' ? [ocr] : null} anyOne={ocr === 'search'} noEdit={ocr === 'search'} onClose={() => setOcr(null)} onResult={onOcr} />
       </View>
     );
   }
@@ -436,7 +446,7 @@ export default function InventoryScreen({ route }) {
             <View style={sk.search}>
               <TextInput style={{ flex: 1, fontSize: 15, color: C.ink, paddingVertical: 10 }} value={q} onChangeText={setQ}
                 placeholder="Search products, EAN, IMEI or model" placeholderTextColor="#8A9692" />
-              <ScanIconButton onPress={() => setScan('search')} />
+              <ScanIconButton onPress={() => setOcr('search')} />
             </View>
             <View style={[s.row, { alignItems: 'center', marginBottom: 10 }]}>
               <Text style={{ color: C.ink, fontSize: 15, marginRight: 12 }}>Shop</Text>
@@ -572,7 +582,7 @@ export default function InventoryScreen({ route }) {
           onPatch={saveFromItem} onRemove={removeOne} onClose={() => setOpenKey(null)} title="Stock item" />
       )}
       <Scanner visible={!!scan} want={scan} onClose={() => setScan(null)} hint={HINTS[scan]} accept={accept} onScan={onScanned} />
-      <OcrScanner visible={!!ocr} only={ocr && ocr !== 'all' ? [ocr] : null} onClose={() => setOcr(null)} onResult={onOcr} />
+      <OcrScanner visible={!!ocr} only={ocr === 'search' ? SEARCH_FIELDS : ocr && ocr !== 'all' ? [ocr] : null} anyOne={ocr === 'search'} noEdit={ocr === 'search'} onClose={() => setOcr(null)} onResult={onOcr} />
     </View>
   );
 }

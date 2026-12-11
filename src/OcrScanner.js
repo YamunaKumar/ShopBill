@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Modal, View, Text, ActivityIndicator, Pressable } from 'react-native';
+import { Modal, View, Text, ActivityIndicator, Pressable, TouchableOpacity } from 'react-native';
 import { Camera, useCameraDevice } from 'react-native-vision-camera';
 import TextRecognition from '@react-native-ml-kit/text-recognition';
 import { parseBoxText } from './ocrParse';
@@ -54,7 +54,7 @@ export default function OcrScanner({ visible, onResult, onClose }) {
               <Camera ref={cam} style={{ flex: 1 }} device={device} isActive={visible} photo
                 torch={torch && device.hasTorch ? 'on' : 'off'} />
             </Pressable>
-            <Text pointerEvents="none" style={{ position: 'absolute', top: 24, left: 16, right: 16, color: '#fff', textAlign: 'center', backgroundColor: 'rgba(0,0,0,0.55)', padding: 8, borderRadius: 6 }}>
+            <Text pointerEvents="none" style={{ position: 'absolute', top: 24, left: 16, right: 64, color: '#fff', textAlign: 'center', backgroundColor: 'rgba(0,0,0,0.55)', padding: 8, borderRadius: 6 }}>
               Fit the label (brand, model, colour, RAM, MRP) in view. Tap the text to focus, use the torch in poor light, then tap Capture.
             </Text>
             {busy && (
@@ -72,6 +72,11 @@ export default function OcrScanner({ visible, onResult, onClose }) {
             {!granted && <Btn title="Allow camera" onPress={() => Camera.requestCameraPermission().then(r => setGranted(r === 'granted'))} />}
           </View>
         )}
+        {/* ✕ at the top right closes the scanner */}
+        <TouchableOpacity onPress={onClose} hitSlop={10} accessibilityLabel="Close scanner"
+          style={{ position: 'absolute', top: 22, right: 14, width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ color: '#fff', fontSize: 22, lineHeight: 24 }}>{'✕'}</Text>
+        </TouchableOpacity>
         <View style={{ flexDirection: 'row', margin: 16 }}>
           {!!device?.hasTorch && (
             <Btn title={torch ? 'Torch: on' : 'Torch: off'} kind="ghost" onPress={() => setTorch(t => !t)}

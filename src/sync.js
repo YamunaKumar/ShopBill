@@ -245,9 +245,9 @@ export async function inviteStaff(email, shopUid, role = 'staff') {
 export async function staffList() {
   const c = await ready();
   if (!c) return [];
-  const m = await c.from('members').select('email,phone,role,shop_uid');
-  const i = await c.from('invites').select('*');
-  const p = await c.from('phone_invites').select('*');
+  const m = await c.from('members').select('email,phone,role,shop_uid').eq('org_id', member && member.org_id);
+  const i = await c.from('invites').select('*').eq('org_id', member && member.org_id);
+  const p = await c.from('phone_invites').select('*').eq('org_id', member && member.org_id);
   // who: the e-mail, else the mobile as 10 digits
   const who = x => x.email || (x.phone ? String(x.phone).replace(/^91/, '') : '');
   return [...(m.data || []), ...(i.data || []).map(x => ({ ...x, role: 'invited', as: x.role || 'staff' })), ...(p.data || []).map(x => ({ ...x, role: 'invited', as: x.role || 'staff' }))]
@@ -260,7 +260,10 @@ const remoteOf = c => ({
     if (r.error) throw new Error(r.error.message);
   },
   pullRows: async (since, limit) => {
-    const r = await c.from('sync_rows').select('tbl,uid,data,updated_at,deleted,server_at').gt('server_at', since).order('server_at').limit(limit);
+    // only this account's rows: the cloud's row rules do this too, but never rely on them alone (2026-12-11)
+    if (!member || !member.org_id) throw new Error('Not a member of a shop account');
+    const r = await c.from('sync_rows').select('tbl,uid,data,updated_at,deleted,server_at')
+      .eq('org_id', member.org_id).gt('server_at', since).order('server_at').limit(limit);
     if (r.error) throw new Error(r.error.message);
     return r.data || [];
   },
