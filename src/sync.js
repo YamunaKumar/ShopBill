@@ -70,7 +70,15 @@ async function ready() {
     const r = await c.rpc('ensure_member');
     if (r.error) throw new Error(r.error.message);
     member = (r.data && r.data[0]) || null;
-    if (member) await kvSet(await db(), 'cloud_member', JSON.stringify(member));
+    if (member) {
+      const d = await db();
+      // the data on this device belongs to one cloud account (data_org). Another account signs in here: clear the
+      // device first, so it neither shows nor uploads the other account's shops, stock and bills (2026-12-11).
+      const had = await kvGet(d, 'data_org');
+      if (had && had !== member.org_id) await wipeLocal(d);
+      if (had !== member.org_id) await kvSet(d, 'data_org', member.org_id);
+      await kvSet(d, 'cloud_member', JSON.stringify(member));
+    }
   }
   return c;
 }
@@ -193,17 +201,20 @@ const ERASE_TABLES = ['invoice_lines', 'invoices', 'transfer_lines', 'transfers'
   'inventory', 'products', 'customers', 'subcats', 'categories', 'fees', 'shops', 'sync_deleted', 'sync_fkfix'];
 const KEEP_TABLES = ['brands', 'hsn_master']; // starting lists: sent to the cloud again at the next sync
 export async function eraseThisDevice() {
-  const d = await db();
+  await wipeLocal(await db());
+  await signOut();
+}
+// delete the shop data on this device without telling the cloud (see eraseThisDevice)
+async function wipeLocal(d) {
   const have = (await d.getAllAsync("SELECT name FROM sqlite_master WHERE type='table'")).map(r => r.name);
   await d.runAsync('UPDATE sync_ctl SET applying=1 WHERE id=1');
   try {
     for (const t of ERASE_TABLES) if (have.includes(t)) await d.runAsync(`DELETE FROM ${t}`);
     for (const t of KEEP_TABLES) if (have.includes(t)) await d.runAsync(`UPDATE ${t} SET dirty=1`).catch(() => {});
-    await d.runAsync("DELETE FROM kv WHERE k LIKE 'sync_%' OR k = 'cloud_member'");
+    await d.runAsync("DELETE FROM kv WHERE k LIKE 'sync_%' OR k = 'cloud_member' OR k = 'data_org'");
   } finally {
     await d.runAsync('UPDATE sync_ctl SET applying=0 WHERE id=1');
   }
-  await signOut();
 }
 
 const outListeners = new Set();
