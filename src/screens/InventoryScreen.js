@@ -67,11 +67,15 @@ export default function InventoryScreen({ route }) {
   const [q, setQ] = useState('');
   const [formOpen, setFormOpen] = useState(false); // the add / edit form instead of the list
   const [sort, setSort] = useState('latest');
+  const [totOpen, setTotOpen] = useState(true); // the Total section at the bottom: open / folded
   const listRef = useRef(null);
 
   const load = async () => {
     const d = await db();
-    setItems(await d.getAllAsync('SELECT i.*, sh.name AS shop_name, p.ean AS ean, p.manufacturer AS manufacturer FROM inventory i LEFT JOIN shops sh ON sh.id=i.shop_id LEFT JOIN products p ON p.id=i.product_id ORDER BY i.id DESC'));
+    // sold_qty: how many of this stock line were sold on bills (an accessory line can be partly sold and still in stock)
+    setItems(await d.getAllAsync(`SELECT i.*, sh.name AS shop_name, p.ean AS ean, p.manufacturer AS manufacturer,
+        (SELECT COALESCE(SUM(l.qty), 0) FROM invoice_lines l WHERE l.inventory_id = i.id) AS sold_qty
+      FROM inventory i LEFT JOIN shops sh ON sh.id=i.shop_id LEFT JOIN products p ON p.id=i.product_id ORDER BY i.id DESC`));
   };
   useFocusEffect(useCallback(() => { load(); }, []));
   const set = k => v => setF({ ...f, [k]: v });
@@ -261,8 +265,13 @@ export default function InventoryScreen({ route }) {
 
   const ql = q.toLowerCase();
   const shopSel = filterShop === null ? (activeId || 'all') : filterShop; // the billing shop first
-  const list = items.filter(i =>
-    (show === 'all' || i.status === show) &&
+  // Sold: every line with a sale on a bill (or marked sold), shown with the quantity sold;
+  // a partly sold accessory line is in both In stock (what is left) and Sold (what was sold)
+  const view = show === 'sold'
+    ? items.filter(i => i.status === 'sold' || i.sold_qty > 0).map(i => ({ ...i, status: 'sold', qty: i.sold_qty > 0 ? i.sold_qty : (i.qty || 1) }))
+    : items;
+  const list = view.filter(i =>
+    (show !== 'in_stock' || i.status === 'in_stock') &&
     (shopSel === 'all' || i.shop_id === shopSel) &&
     (filterCat === 'all' || (filterCat === 'phone' ? (i.category || 'phone') === 'phone' : filterCat === 'tv' ? i.category === 'tv'
       : filterCat === 'accessory' ? i.category === 'accessory' && (!filterSub || i.subcategory === filterSub)
@@ -277,6 +286,19 @@ export default function InventoryScreen({ route }) {
     if (!g) { g = { key, rows: [] }; products.push(g); }
     g.rows.push(i);
   }
+  // totals at the bottom of the list: each category's units and amount (selling price x qty) of what is listed
+  const catTotals = [];
+  for (const i of list) {
+    const c = i.category || 'phone';
+    const label = c === 'phone' ? 'Phones' : c === 'tv' ? 'TVs' : c === 'accessory' ? 'Accessories' : c;
+    let x = catTotals.find(y => y.label === label);
+    if (!x) { x = { label, units: 0, amount: 0 }; catTotals.push(x); }
+    const n = i.qty > 0 ? i.qty : 1;
+    x.units += n; x.amount += n * (Number(i.price) || Number(i.cost) || 0);
+  }
+  const order = ['Phones', 'TVs', 'Accessories'];
+  catTotals.sort((a, b) => (order.indexOf(a.label) + 1 || 9) - (order.indexOf(b.label) + 1 || 9));
+  const inr = v => `₹ ${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   // the item popup: one stock item of a product
   const openGroup = openKey && products.find(g => g.key === openKey.key);
   const openRows = openGroup ? openGroup.rows.filter(r => r.id === openKey.id) : [];
@@ -459,6 +481,26 @@ export default function InventoryScreen({ route }) {
             </View>
           </View>}
         ListEmptyComponent={<Text style={s.mute}>No items match. Change the shop or filter, or tap + to add stock.</Text>}
+        ListFooterComponent={catTotals.length ? (
+          // collapsible: the header "Total" with the grand total at the right; open = one line per category
+          <View style={sk.totBox}>
+            <TouchableOpacity style={sk.totHead} activeOpacity={0.8} onPress={() => setTotOpen(o => !o)} accessibilityLabel="Total">
+              <Text style={sk.totTitle}>Total</Text>
+              <Text style={sk.totAmt} numberOfLines={1}>{inr(catTotals.reduce((n, x) => n + x.amount, 0))}</Text>
+              <View style={{ width: 28, alignItems: 'center' }}><Chevron up={totOpen} color={G.dark} /></View>
+            </TouchableOpacity>
+            {totOpen && (
+              <View style={{ paddingHorizontal: 14, paddingVertical: 6 }}>
+                {catTotals.map(x => (
+                  <View key={x.label} style={sk.totRow}>
+                    <Text style={sk.totK}>{x.label} <Text style={{ color: G.mute }}>({x.units} {x.units === 1 ? 'unit' : 'units'})</Text></Text>
+                    <Text style={sk.totV}>{inr(x.amount)}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+        ) : null}
         renderItem={({ item: g, index: n }) => {
           const i = g.rows[0];
           const phone = (i.category || 'phone') === 'phone', tv = i.category === 'tv';
@@ -491,8 +533,9 @@ export default function InventoryScreen({ route }) {
                     <View style={sk.subHead}><Text style={{ fontWeight: '800', color: G.ink, fontSize: 17 }}>Stock Items ({g.rows.length})</Text></View>
                     {g.rows.map((r, k) => {
                       const sold = r.status === 'sold';
-                      const idLabel = phone ? 'IMEI No' : tv ? 'Serial No' : 'Qty';
-                      const idValue = phone ? (r.imei || 'Not entered') : tv ? (r.serial || '-') : String(r.qty > 0 ? r.qty : 1);
+                      // phones: the IMEI; TVs: the quantity (Yamuna, 2026-12-11); others: Qty
+                      const idLabel = phone ? 'IMEI No' : tv ? 'Quantity' : 'Qty';
+                      const idValue = phone ? (r.imei || 'Not entered') : String(r.qty > 0 ? r.qty : 1);
                       return (
                         // one stock item: number, IMEI, price, In Stock / Sold, and its delete icon; tap the row to open it
                         <TouchableOpacity key={r.id} activeOpacity={0.75} onPress={() => setOpenKey({ key: g.key, id: r.id })}
@@ -533,6 +576,13 @@ export default function InventoryScreen({ route }) {
 }
 
 const sk = StyleSheet.create({
+  totBox: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: G.line, overflow: 'hidden', marginTop: 20, marginBottom: 40 },
+  totHead: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, paddingVertical: 12, paddingLeft: 14, paddingRight: 8 },
+  totTitle: { flex: 1, fontSize: 17, fontWeight: '800', color: G.ink },
+  totAmt: { fontSize: 19, fontWeight: '800', color: G.green, marginRight: 8 },
+  totRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 6 },
+  totK: { fontSize: 15, color: G.ink },
+  totV: { fontSize: 16, fontWeight: '800', color: G.green, backgroundColor: G.greenBg, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 },
   subRow: { backgroundColor: '#E6F4EA', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10, marginBottom: 8 },
   accHead: { flexDirection: 'row', alignItems: 'center', minHeight: 28 },
   subLabel: { fontSize: 15, fontWeight: '700', color: '#14213D' },

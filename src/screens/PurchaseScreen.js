@@ -274,7 +274,7 @@ export default function PurchaseScreen() {
     if (r.date && !r.date.hasTime) { const now = new Date(); when.setHours(now.getHours(), now.getMinutes(), 0, 0); }
     // service charges (convenience fee, freight) are not stock: the items are checked against the total without them
     const chargeNote = r.charges.length
-      ? `${r.charges.map(c => `${c.name} Rs. ${money(c.amount)}`).join(', ')} is a service charge: not added to stock or to this purchase total.` : '';
+      ? `${r.charges.map(c => `${c.name} ₹ ${money(c.amount)}`).join(', ')} is a service charge: not added to stock or to this purchase total.` : '';
     const problems = [...r.problems];
     if (!supplier.name) problems.push('Could not read the supplier name.');
     if (target && target.id !== (shop && shop.id)) pick(target.id);

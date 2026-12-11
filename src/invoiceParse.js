@@ -453,7 +453,7 @@ export function parseInvoice(rawRows, ctx) {
   else if (Math.abs(sumIncl - total) <= 1) inclTax = true;
   else {
     inclTax = !hasTaxRows;
-    if (items.length && total) problems.push(`The items add up to Rs. ${r2(inclTax ? sumIncl : sumTaxable)}, but the invoice total is Rs. ${total}.`);
+    if (items.length && total) problems.push(`The items add up to ₹ ${r2(inclTax ? sumIncl : sumTaxable)}, but the invoice total is ₹ ${total}.`);
   }
   const chargeList = charges.map(c => ({ name: c.name, amount: r2(inclTax ? c.amount : withTax(c.amount, chRate)) }));
 

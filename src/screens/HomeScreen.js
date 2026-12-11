@@ -61,8 +61,8 @@ export default function HomeScreen({ navigation }) {
           <Stat wide={wideStats} icon="🛒" bg="#E7F6E9" label="In Stock (Phones)" value={sum.phones} green />
           <Stat wide={wideStats} icon="📺" bg="#EEF0F3" label="In Stock (TVs)" value={sum.tvs} green />
           <Stat wide={wideStats} icon="🎧" bg="#FDEFE1" label="In Stock (Accessory)" value={sum.acc} green />
-          <Stat wide={wideStats} icon="📄" bg="#E6EEFD" label={`Today's Sales (${sum.sales.n})`} value={`Rs. ${money(sum.sales.t)}`} />
-          <Stat wide={wideStats} icon="🛍️" bg="#F0EAFE" label={`Today's Purchases (${sum.buys.n})`} value={`Rs. ${money(sum.buys.t)}`} />
+          <Stat wide={wideStats} icon="📄" bg="#E6EEFD" label={`Today's Sales (${sum.sales.n})`} value={`₹ ${money(sum.sales.t)}`} />
+          <Stat wide={wideStats} icon="🛍️" bg="#F0EAFE" label={`Today's Purchases (${sum.buys.n})`} value={`₹ ${money(sum.buys.t)}`} />
         </View>
       )}
 

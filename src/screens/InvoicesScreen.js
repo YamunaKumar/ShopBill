@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { db } from '../db';
+import { db, deleteInvoice } from '../db';
+import { currentMember } from '../sync';
+import { TrashIcon } from '../ImportGroup';
 import { money } from '../invoice';
 import { G } from '../InvoiceUI';
 import { DocIcon } from '../Icons';
@@ -37,8 +39,22 @@ function range(id) {
   }
 }
 
+// Delete a whole customer invoice: asks Yes/No first; its items go back into stock (deleteInvoice in db.js).
+// Not for staff. done(): after it is deleted (reload the list / leave the details page).
+export function askDeleteInvoice(inv, done) {
+  Alert.alert('Delete invoice', `Are you sure you want to delete invoice ${inv.number}${inv.total != null ? ` (₹ ${money(inv.total)})` : ''}?
+
+Its items go back into stock. This cannot be undone.`, [
+    { text: 'No', style: 'cancel' },
+    { text: 'Yes', style: 'destructive', onPress: async () => {
+      try { await deleteInvoice(inv.id); done && done(); }
+      catch (e) { Alert.alert('Could not delete the invoice', String((e && e.message) || e)); }
+    } },
+  ]);
+}
+
 // One customer invoice: number, shop, customer, date, payment mode and the amount. Tap: the invoice details.
-const InvoiceCard = React.memo(({ i, onOpen }) => (
+const InvoiceCard = React.memo(({ i, onOpen, onDelete }) => (
   <TouchableOpacity onPress={() => onOpen(i)} style={st.card} activeOpacity={0.7}>
     <View style={st.docBox}><DocIcon /></View>
     <View style={{ flex: 1, marginRight: 8 }}>
@@ -47,6 +63,11 @@ const InvoiceCard = React.memo(({ i, onOpen }) => (
       <Text style={s.mute} numberOfLines={1}>{[i.cname || 'Walk-in', dmy(i.date), i.pay_mode].filter(Boolean).join(' • ')}</Text>
     </View>
     <View style={st.amt}><Text style={st.amtT}>{'₹ '}{money(i.total)}</Text></View>
+    {onDelete ? (
+      <TouchableOpacity onPress={() => onDelete(i)} hitSlop={8} accessibilityLabel="Delete invoice" style={{ paddingHorizontal: 6 }}>
+        <TrashIcon color={C.warn} size={20} />
+      </TouchableOpacity>
+    ) : null}
     <Text style={st.arrow}>{'›'}</Text>
   </TouchableOpacity>
 ));
@@ -62,6 +83,8 @@ export default function InvoicesScreen({ navigation, route }) {
   const [date, setDate] = useState('all');
   const [sort, setSort] = useState('latest');
 
+  const [reload, setReload] = useState(0);
+  const canDelete = currentMember()?.role !== 'staff';
   useFocusEffect(useCallback(() => {
     db().then(d => d.getAllAsync(
       'SELECT i.id, i.number, i.date, i.total, i.pay_mode, i.shop_id, i.shop_json, c.name AS cname, c.mobile FROM invoices i LEFT JOIN customers c ON c.id=i.customer_id ORDER BY i.id DESC'))
@@ -70,7 +93,7 @@ export default function InvoicesScreen({ navigation, route }) {
         try { sname = JSON.parse(r.shop_json || '{}').name || ''; } catch (e) { /* old row without a shop snapshot */ }
         return { ...r, sname };
       })));
-  }, []));
+  }, [reload])); // eslint-disable-line react-hooks/exhaustive-deps -- reload: after a delete
 
   // shops seen on invoices (the name printed on the invoice)
   const shops = useMemo(() => {
@@ -111,7 +134,7 @@ export default function InvoicesScreen({ navigation, route }) {
               </View>
             </View>}
           ListEmptyComponent={<Text style={s.mute}>{list.length ? 'No invoices match.' : 'No customer invoices yet. Create one from New bill.'}</Text>}
-          renderItem={({ item }) => <InvoiceCard i={item} onOpen={open} />} />
+          renderItem={({ item }) => <InvoiceCard i={item} onOpen={open} onDelete={canDelete ? x => askDeleteInvoice(x, () => setReload(n => n + 1)) : null} />} />
       )}
     </View>
   );

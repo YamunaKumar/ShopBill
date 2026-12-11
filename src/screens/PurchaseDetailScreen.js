@@ -50,7 +50,7 @@ export default function PurchaseDetailScreen({ route }) {
           <Text style={{ fontSize: 17, fontWeight: '700', color: C.ink }}>Invoice {head.invoice_no || '(no number)'}</Text>
           <Text style={{ color: C.ink }}>{head.sname}</Text>
           <Text style={s.mute}>Purchased {fmtShow(head.purchase_date)} · {head.shop_name}</Text>
-          <Text style={{ fontSize: 22, fontWeight: '700', color: C.ink, marginTop: 4 }}>Rs. {money(head.total)}</Text>
+          <Text style={{ fontSize: 22, fontWeight: '700', color: C.ink, marginTop: 4 }}>₹ {money(head.total)}</Text>
         </Card>
         <H>Items ({items.length})</H>
         {items.map(r => (
@@ -59,8 +59,8 @@ export default function PurchaseDetailScreen({ route }) {
               <Text style={{ fontWeight: '700', color: C.ink }}>{r.name}</Text>
               <Text style={s.mute}>{cat(r)} · Manufacturer: {r.manufacturer || '-'}</Text>
               <View style={[s.row, { marginTop: 4 }]}>
-                <Text style={[s.mute, { flex: 1 }]}>Discount Rs. {money(r.disc || 0)}</Text>
-                <Text style={{ color: C.ink, fontWeight: '700' }}>Purchase Rs. {money(amt(r))}</Text>
+                <Text style={[s.mute, { flex: 1 }]}>Discount ₹ {money(r.disc || 0)}</Text>
+                <Text style={{ color: C.ink, fontWeight: '700' }}>Purchase ₹ {money(amt(r))}</Text>
               </View>
             </Card>
           </TouchableOpacity>))}
@@ -79,7 +79,7 @@ export default function PurchaseDetailScreen({ route }) {
                 <Row k="Shop name" v={head.shop_name} />
                 <Row k="Shop GSTIN" v={head.shop_gstin} />
                 <Row k="Stock available" v={stock(sel)} />
-                <Row k="Purchase amount" v={`Rs. ${money(amt(sel))}${sel.disc ? ` (discount Rs. ${money(sel.disc)})` : ''}`} />
+                <Row k="Purchase amount" v={`₹ ${money(amt(sel))}${sel.disc ? ` (discount ₹ ${money(sel.disc)})` : ''}`} />
                 <Row k="Brand" v={sel.brand} />
                 <Row k="Model" v={sel.name} />
                 <Row k="Manufacturer" v={sel.manufacturer} />

@@ -16,9 +16,7 @@ const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
 
 // colours from the app scheme (CLAUDE.md section 11): header #E2F1EB, pencil #0E5A3C, totals green on #DDF3E2
 const st = StyleSheet.create({
-  gstRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#E6F4EA', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 5, marginTop: 6 },
   pencil: { fontSize: 20, color: '#0E5A3C' },
-  lineTotal: { fontWeight: '800', color: '#1B7A3E' },
   totBox: { backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: C.line, marginBottom: 12, overflow: 'hidden' },
   totHead: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#E2F1EB', paddingHorizontal: 12, paddingVertical: 8 },
   totTitle: { flex: 1, fontSize: 17, fontWeight: '800', color: '#14213D' },
@@ -46,13 +44,12 @@ export default function BillingScreen() {
   // GST is added on top of the selling price (Yamuna, 2026-12-11): a line's billed price is its selling price + its GST %.
   // The bill is saved with that GST-included price and the GST %, so the printed invoice shows the selling price as the
   // taxable value with CGST + SGST (or IGST) on top, and older bills (saved GST-included) print as before.
-  const withGst = l => r2((Number(l.price) || 0) * (1 + (Number(l.gst) || 0) / 100));
-  const billLines = lines.map(l => ({ inv: { ...l.inv, gst_rate: Number(l.gst) || 0 }, qty: l.qty, price: withGst(l) }));
-  const totals = useMemo(() => calc(billLines.map(l => ({ ...l.inv, qty: l.qty, price: l.price })), dType, dVal, inter), [lines, dType, dVal, inter]); // eslint-disable-line react-hooks/exhaustive-deps
-  const rates = [...new Set(lines.map(l => Number(l.gst) || 0))];
-  const oneRate = rates.length === 1 ? rates[0] : null; // the same GST % on every line: shown in the labels
-  const [editTot, setEditTot] = useState(false);       // ✎ on the bill total: GST type and GST % for all items
-  const [editGst, setEditGst] = useState(null);        // ✎ on a line: the line whose GST % is being changed
+  // One GST % for the whole bill (Yamuna, 2026-12-11: not per item), changed with ✎ on the Bill total.
+  const [billGst, setBillGst] = useState(18);
+  const withGst = l => r2((Number(l.price) || 0) * (1 + billGst / 100));
+  const billLines = lines.map(l => ({ inv: { ...l.inv, gst_rate: billGst }, qty: l.qty, price: withGst(l) }));
+  const totals = useMemo(() => calc(billLines.map(l => ({ ...l.inv, qty: l.qty, price: l.price })), dType, dVal, inter), [lines, dType, dVal, inter, billGst]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [editTot, setEditTot] = useState(false);       // ✎ on the bill total: GST type and the bill's GST %
 
   const onMobile = async v => {
     const m = v.replace(/\D/g, '').slice(0, 10);
@@ -82,8 +79,8 @@ export default function BillingScreen() {
         if (inv.imei || ex.qty >= inv.qty) { Alert.alert('Already added', inv.imei ? 'This IMEI is already on the bill.' : 'No more stock available.'); return ls; }
         return ls.map(l => (l === ex ? { ...l, qty: l.qty + 1 } : l));
       }
-      // price: the selling price (before GST); gst: the item's GST % (18 when the item has none)
-      return [...ls, { inv, qty: 1, price: inv.price, gst: inv.gst_rate ?? 18 }];
+      // price: the selling price (before GST); GST is the bill's GST %
+      return [...ls, { inv, qty: 1, price: inv.price }];
     });
     setQ(''); setHits([]);
   };
@@ -102,10 +99,8 @@ export default function BillingScreen() {
   ]);
   // "37,499" is 37499 (commas dropped), not 0
   const setPrice = (i, v) => setLines(ls => ls.map((l, k) => (k === i ? { ...l, price: Number(cleanAmount(v)) || 0 } : l)));
-  const setGst = (i, g) => setLines(ls => ls.map((l, k) => (k === i ? { ...l, gst: g } : l)));
-  const setGstAll = g => setLines(ls => ls.map(l => ({ ...l, gst: g })));
 
-  const reset = () => { setCust(emptyCust); setRepeat(null); setLines([]); setDVal(''); setInter(false); setPay('Cash'); setEditTot(false); setEditGst(null); };
+  const reset = () => { setCust(emptyCust); setRepeat(null); setLines([]); setDVal(''); setInter(false); setPay('Cash'); setEditTot(false); setBillGst(18); };
 
   const save = async () => {
     if (!cust.name.trim() || cust.mobile.length !== 10) return Alert.alert('Buyer details needed', 'Enter the buyer name and a 10-digit mobile number.');
@@ -175,20 +170,6 @@ export default function BillingScreen() {
                 defaultValue={String(l.price)} onChangeText={v => setPrice(i, v)} accessibilityLabel="Selling price before GST" />
             </View>
             <Text style={[s.mute, { fontSize: 12, marginTop: 2, textAlign: 'right' }]}>Selling price (before GST)</Text>
-            {/* GST of this line, added on top; ✎ changes its GST % */}
-            <View style={st.gstRow}>
-              <Text style={{ color: C.ink }}>GST {Number(l.gst) || 0}%</Text>
-              <TouchableOpacity onPress={() => setEditGst(editGst === i ? null : i)} hitSlop={10} accessibilityLabel="Edit GST %" style={{ paddingHorizontal: 8 }}>
-                <Text style={st.pencil}>{'✎'}</Text>
-              </TouchableOpacity>
-              <Text style={[s.mute, { flex: 1 }]}>+ ₹ {money(withGst(l) * l.qty - (Number(l.price) || 0) * l.qty)}</Text>
-              <Text style={st.lineTotal}>₹ {money(withGst(l) * l.qty)}</Text>
-            </View>
-            {editGst === i && (
-              <View style={[s.row, { flexWrap: 'wrap', marginTop: 6 }]}>
-                {GST_CHOICES.map(g => <Chip key={g} title={`${g}%`} on={Number(l.gst) === g} onPress={() => { setGst(i, g); setEditGst(null); }} />)}
-              </View>
-            )}
           </View>))}
         {!lines.length && <Text style={[s.mute, { marginTop: 8 }]}>No items yet. Scan the box or search above.</Text>}
       </Card>
@@ -215,19 +196,18 @@ export default function BillingScreen() {
               <Chip title="CGST + SGST (same state)" on={!inter} onPress={() => setInter(false)} />
               <Chip title="IGST (other state)" on={inter} onPress={() => setInter(true)} />
             </View>
-            <Text style={s.label}>GST % for all items</Text>
+            <Text style={s.label}>GST % for this bill</Text>
             <View style={[s.row, { flexWrap: 'wrap' }]}>
-              {GST_CHOICES.map(g => <Chip key={g} title={`${g}%`} on={oneRate === g && !!lines.length} onPress={() => setGstAll(g)} />)}
+              {GST_CHOICES.map(g => <Chip key={g} title={`${g}%`} on={billGst === g} onPress={() => setBillGst(g)} />)}
             </View>
-            <Text style={[s.mute, { fontSize: 12, marginTop: 4 }]}>One item different? Use ✎ next to its GST.</Text>
           </View>
         )}
         <View style={st.totRow}><Text style={st.totK}>Price before GST</Text><Text style={st.totV}>₹ {money(totals.taxable)}</Text></View>
         {inter ? (
-          <View style={st.totRow}><Text style={st.totK}>IGST{oneRate !== null ? ` ${oneRate}%` : ''}</Text><Text style={st.totV}>₹ {money(totals.igst)}</Text></View>
+          <View style={st.totRow}><Text style={st.totK}>IGST {billGst}%</Text><Text style={st.totV}>₹ {money(totals.igst)}</Text></View>
         ) : (<>
-          <View style={st.totRow}><Text style={st.totK}>CGST{oneRate !== null ? ` ${oneRate / 2}%` : ''}</Text><Text style={st.totV}>₹ {money(totals.cgst)}</Text></View>
-          <View style={st.totRow}><Text style={st.totK}>SGST{oneRate !== null ? ` ${oneRate / 2}%` : ''}</Text><Text style={st.totV}>₹ {money(totals.sgst)}</Text></View>
+          <View style={st.totRow}><Text style={st.totK}>CGST {billGst / 2}%</Text><Text style={st.totV}>₹ {money(totals.cgst)}</Text></View>
+          <View style={st.totRow}><Text style={st.totK}>SGST {billGst / 2}%</Text><Text style={st.totV}>₹ {money(totals.sgst)}</Text></View>
         </>)}
         {!!totals.roundOff && <View style={st.totRow}><Text style={st.totK}>Round off</Text><Text style={st.totV}>₹ {totals.roundOff > 0 ? '+' : ''}{money(totals.roundOff)}</Text></View>}
         <View style={[st.totRow, st.grand]}>

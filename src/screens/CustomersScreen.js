@@ -40,7 +40,7 @@ export default function CustomersScreen() {
               {open === c.id && hist.map((h, k) => (
                 <View key={k} style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderColor: C.line }}>
                   <Text style={{ color: C.ink }}>{h.name}</Text>
-                  <Text style={s.mute}>{h.number} · {new Date(h.date).toLocaleDateString('en-IN')} · Rs. {h.price}</Text>
+                  <Text style={s.mute}>{h.number} · {new Date(h.date).toLocaleDateString('en-IN')} · ₹ {h.price}</Text>
                   {!!h.imei && <Text style={s.mute}>IMEI {h.imei}{h.imei2 ? ` / ${h.imei2}` : ''}{h.serial ? ` · S/N ${h.serial}` : ''}</Text>}
                 </View>))}
             </Card>

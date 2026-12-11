@@ -185,6 +185,80 @@ export async function createInvoice({ shop: shopArg, customer, lines, discountTy
   return id;
 }
 
+// ---- Change a saved customer invoice (Yamuna, 2026-12-11): each line's quantity and rate, removed lines, the GST.
+// lines: [{ id, qty, price (GST-included unit price), gst_rate }] = the lines kept (a line not listed is removed).
+// Stock follows in ONE transaction: a removed line or a lower qty goes back into stock, a higher qty is taken
+// from stock (refused when that much is not in stock). The number, date, customer and discount stay the same.
+// customer (optional): { name, mobile, address, gstin } = the buyer on this bill, changed. The buyer record is found
+// by mobile (or added) and updated like on a new bill; the bill keeps its own copy (customer_json) for printing.
+export async function updateInvoice(id, { lines, interState, customer }) {
+  const d = await db();
+  if (!lines.length) throw new Error('An invoice needs at least one item.');
+  await d.withTransactionAsync(async () => {
+    const inv = await d.getFirstAsync('SELECT * FROM invoices WHERE id=?', [id]);
+    if (!inv) throw new Error('This invoice was not found.');
+    if (customer) {
+      const c = { name: String(customer.name || '').trim(), mobile: String(customer.mobile || '').trim(),
+        address: String(customer.address || '').trim(), gstin: String(customer.gstin || '').trim().toUpperCase() };
+      const ex = await d.getFirstAsync('SELECT id FROM customers WHERE mobile=?', [c.mobile]);
+      let cid;
+      if (ex) {
+        cid = ex.id;
+        await d.runAsync('UPDATE customers SET name=?,address=?,gstin=? WHERE id=?', [c.name, c.address, c.gstin, cid]);
+      } else {
+        cid = (await d.runAsync('INSERT INTO customers(name,mobile,address,gstin) VALUES(?,?,?,?)', [c.name, c.mobile, c.address, c.gstin])).lastInsertRowId;
+      }
+      const old = JSON.parse(inv.customer_json || '{}');
+      await d.runAsync('UPDATE invoices SET customer_id=?, customer_json=? WHERE id=?', [cid, JSON.stringify({ ...old, ...c }), id]);
+    }
+    const old = await d.getAllAsync('SELECT * FROM invoice_lines WHERE invoice_id=?', [id]);
+    const keep = new Map(lines.map(l => [l.id, l]));
+    for (const o of old) {
+      const n = keep.get(o.id);
+      const delta = (n ? Math.max(1, parseInt(n.qty, 10) || 1) : 0) - (o.qty || 0); // + more sold, - back to stock
+      if (!delta || !o.inventory_id) continue;
+      const st = await d.getFirstAsync('SELECT qty, status, name FROM inventory WHERE id=?', [o.inventory_id]);
+      if (!st) continue; // the stock item was deleted: only the bill changes
+      if (delta > 0 && (st.status !== 'in_stock' || (st.qty || 0) < delta)) {
+        throw new Error(`Only ${st.status === 'in_stock' ? st.qty || 0 : 0} more of "${st.name}" in stock.`);
+      }
+      const left = (st.status === 'in_stock' ? st.qty || 0 : 0) - delta;
+      await d.runAsync("UPDATE inventory SET qty=?, status=CASE WHEN ?<=0 THEN 'sold' ELSE 'in_stock' END WHERE id=?", [Math.max(0, left), left, o.inventory_id]);
+    }
+    for (const o of old) {
+      const n = keep.get(o.id);
+      if (!n) await d.runAsync('DELETE FROM invoice_lines WHERE id=?', [o.id]);
+      else await d.runAsync('UPDATE invoice_lines SET qty=?, price=?, gst_rate=? WHERE id=?',
+        [Math.max(1, parseInt(n.qty, 10) || 1), Number(n.price) || 0, Number(n.gst_rate) || 0, o.id]);
+    }
+    // totals again, with the bill's discount (kept as the same amount, at most the new gross)
+    const now = await d.getAllAsync('SELECT * FROM invoice_lines WHERE invoice_id=?', [id]);
+    const t = calc(now.map(l => ({ ...l, qty: l.qty, price: l.price, gst_rate: l.gst_rate })), 'Rs', inv.discount || 0, interState);
+    await d.runAsync('UPDATE invoices SET gross=?,discount=?,taxable=?,cgst=?,sgst=?,igst=?,round_off=?,total=?,inter_state=? WHERE id=?',
+      [t.gross, t.disc, t.taxable, t.cgst, t.sgst, t.igst, t.roundOff, t.total, interState ? 1 : 0, id]);
+  });
+  kickSync();
+}
+
+// ---- Delete a whole customer invoice (Yamuna, 2026-12-11): its lines go back into stock, then the bill and its
+// lines are removed, in ONE transaction. Its number is not given out again (a gap in the series).
+export async function deleteInvoice(id) {
+  const d = await db();
+  await d.withTransactionAsync(async () => {
+    const lines = await d.getAllAsync('SELECT inventory_id, qty FROM invoice_lines WHERE invoice_id=?', [id]);
+    for (const l of lines) {
+      if (!l.inventory_id) continue;
+      const st = await d.getFirstAsync('SELECT qty, status FROM inventory WHERE id=?', [l.inventory_id]);
+      if (!st) continue; // the stock item was deleted
+      const left = (st.status === 'in_stock' ? st.qty || 0 : 0) + (l.qty || 0);
+      await d.runAsync("UPDATE inventory SET qty=?, status='in_stock' WHERE id=?", [left, l.inventory_id]);
+    }
+    await d.runAsync('DELETE FROM invoice_lines WHERE invoice_id=?', [id]);
+    await d.runAsync('DELETE FROM invoices WHERE id=?', [id]);
+  });
+  kickSync();
+}
+
 // ---- IMEI 1 is unique: one phone = one IMEI. The model name is not unique (many phones share it). ----
 // The phone already saved with any of these IMEIs (IMEI 1 or 2), with its shop; null when none. exceptId: the item being edited.
 export async function findPhoneByImei(ids, exceptId = 0) {
@@ -232,7 +306,7 @@ export async function createPurchase({ shop: shopArg, supplier, invoiceNo, irn, 
     }
     const total = Math.round(gross), tax = gross - taxable;
     const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
-    if (invoiceTotal && Math.abs(invoiceTotal - total) > 1) throw new Error(`The lines add up to Rs. ${total}, but the invoice total is Rs. ${invoiceTotal}. Check the rates and quantities.`);
+    if (invoiceTotal && Math.abs(invoiceTotal - total) > 1) throw new Error(`The lines add up to ₹ ${total}, but the invoice total is ₹ ${invoiceTotal}. Check the rates and quantities.`);
     id = (await d.runAsync(
       `INSERT INTO purchases(shop_id,supplier_id,invoice_no,irn,purchase_date,gross,taxable,cgst,sgst,igst,round_off,total,inter_state,created_on)
        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
