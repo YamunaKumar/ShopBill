@@ -171,10 +171,11 @@ export async function gstLookup(gstin) {
 }
 
 // owner: add staff by mobile number (they log in with OTP)
-export async function inviteStaffPhone(mobile, shopUid) {
+// role: 'staff' (one shop) or 'owner' (a second owner: all shops, full rights; shopUid not used)
+export async function inviteStaffPhone(mobile, shopUid, role = 'staff') {
   const c = await ready();
   if (!c) throw new Error('Sign in first.');
-  const r = await c.rpc('invite_staff_phone', { p_phone: needPhone(mobile), p_shop_uid: shopUid });
+  const r = await c.rpc('invite_staff_phone', { p_phone: needPhone(mobile), p_shop_uid: role === 'owner' ? null : shopUid, p_role: role });
   if (r.error) throw new Error(r.error.message);
 }
 
@@ -224,21 +225,21 @@ export async function signedInEmail() {
 }
 
 // owner: let a staff member join for one shop (they sign up with this e-mail in their app)
-export async function inviteStaff(email, shopUid) {
+export async function inviteStaff(email, shopUid, role = 'staff') {
   const c = await ready();
   if (!c) throw new Error('Sign in first.');
-  const r = await c.rpc('invite_staff', { p_email: email.trim(), p_shop_uid: shopUid });
+  const r = await c.rpc('invite_staff', { p_email: email.trim(), p_shop_uid: role === 'owner' ? null : shopUid, p_role: role });
   if (r.error) throw new Error(r.error.message);
 }
 export async function staffList() {
   const c = await ready();
   if (!c) return [];
   const m = await c.from('members').select('email,phone,role,shop_uid');
-  const i = await c.from('invites').select('email,shop_uid');
-  const p = await c.from('phone_invites').select('phone,shop_uid');
+  const i = await c.from('invites').select('*');
+  const p = await c.from('phone_invites').select('*');
   // who: the e-mail, else the mobile as 10 digits
   const who = x => x.email || (x.phone ? String(x.phone).replace(/^91/, '') : '');
-  return [...(m.data || []), ...(i.data || []).map(x => ({ ...x, role: 'invited' })), ...(p.data || []).map(x => ({ ...x, role: 'invited' }))]
+  return [...(m.data || []), ...(i.data || []).map(x => ({ ...x, role: 'invited', as: x.role || 'staff' })), ...(p.data || []).map(x => ({ ...x, role: 'invited', as: x.role || 'staff' }))]
     .map(x => ({ ...x, who: who(x) }));
 }
 

@@ -2,8 +2,8 @@
 -- Safe to run again (it replaces the functions and rules).
 --
 -- sync_rows : every row of every device table, as JSON (see src/syncCore.js)
--- members   : who belongs to the shop's account: one owner, staff tied to one shop
--- invites   : staff e-mails the owner added; the staff member joins on first sign-in
+-- members   : who belongs to the shop's account: owners (one or more, all with full rights), staff tied to one shop
+-- invites   : e-mails the owner added (as owner or staff); the person joins on first sign-in
 -- counters  : invoice / transfer number series (one series per shop), handed out one at a time
 
 create table if not exists public.members (
@@ -34,6 +34,16 @@ create table if not exists public.phone_invites (
   created_at timestamptz default now(),
   primary key (org_id, phone)
 );
+
+-- a second owner (2026-12-11): an invite can be for an owner (all shops, full rights) or staff (one shop)
+alter table public.invites add column if not exists role text not null default 'staff';
+alter table public.phone_invites add column if not exists role text not null default 'staff';
+alter table public.invites alter column shop_uid drop not null;
+alter table public.phone_invites alter column shop_uid drop not null;
+alter table public.invites drop constraint if exists invites_role_ok;
+alter table public.invites add constraint invites_role_ok check (role in ('owner', 'staff'));
+alter table public.phone_invites drop constraint if exists phone_invites_role_ok;
+alter table public.phone_invites add constraint phone_invites_role_ok check (role in ('owner', 'staff'));
 
 create table if not exists public.sync_rows (
   org_id uuid not null,
@@ -68,7 +78,7 @@ $$ select shop_uid from members where user_id = auth.uid() $$;
 create or replace function public.owner_only(t text) returns boolean language sql immutable as
 $$ select t in ('purchases', 'purchase_lines', 'suppliers', 'fees') $$;
 
--- first sign-in (e-mail or mobile OTP): join as staff if invited, else become the owner of a new account.
+-- first sign-in (e-mail or mobile OTP): join the account as owner or staff if invited, else become the owner of a new account.
 -- Also keeps the member's e-mail / mobile up to date (a mobile linked later to an e-mail account). Returns the membership.
 drop function if exists public.ensure_member();
 create or replace function public.ensure_member() returns table(org_id uuid, role text, shop_uid text, phone text)
@@ -82,12 +92,14 @@ begin
   if not exists (select 1 from members m where m.user_id = auth.uid()) then
     if e <> '' then select * into inv from invites i where lower(i.email) = e limit 1; end if;
     if inv.org_id is not null then
-      insert into members(org_id, user_id, email, phone, role, shop_uid) values (inv.org_id, auth.uid(), e, nullif(p, ''), 'staff', inv.shop_uid);
+      insert into members(org_id, user_id, email, phone, role, shop_uid)
+      values (inv.org_id, auth.uid(), e, nullif(p, ''), inv.role, case when inv.role = 'owner' then null else inv.shop_uid end);
       delete from invites i where i.org_id = inv.org_id and lower(i.email) = e;
     else
       if p <> '' then select * into pinv from phone_invites i where i.phone = p limit 1; end if;
       if pinv.org_id is not null then
-        insert into members(org_id, user_id, email, phone, role, shop_uid) values (pinv.org_id, auth.uid(), nullif(e, ''), p, 'staff', pinv.shop_uid);
+        insert into members(org_id, user_id, email, phone, role, shop_uid)
+        values (pinv.org_id, auth.uid(), nullif(e, ''), p, pinv.role, case when pinv.role = 'owner' then null else pinv.shop_uid end);
         delete from phone_invites i where i.org_id = pinv.org_id and i.phone = p;
       else
         insert into members(org_id, user_id, email, phone, role) values (auth.uid(), auth.uid(), nullif(e, ''), nullif(p, ''), 'owner');
@@ -100,25 +112,33 @@ begin
   return query select m.org_id, m.role, m.shop_uid, m.phone from members m where m.user_id = auth.uid();
 end $$;
 
--- owner: invite a staff member by mobile number (they log in with OTP on that number)
-create or replace function public.invite_staff_phone(p_phone text, p_shop_uid text) returns void
+-- owner: invite a person by mobile number (they log in with OTP on that number); p_role 'staff' (one shop) or 'owner'
+drop function if exists public.invite_staff_phone(text, text);
+create or replace function public.invite_staff_phone(p_phone text, p_shop_uid text, p_role text default 'staff') returns void
 language plpgsql security definer set search_path = public as $$
 declare p text := regexp_replace(coalesce(p_phone, ''), '\D', '', 'g');
+        r text := coalesce(p_role, 'staff');
 begin
-  if my_role() is distinct from 'owner' then raise exception 'Only the owner can add staff'; end if;
+  if my_role() is distinct from 'owner' then raise exception 'Only the owner can add people'; end if;
+  if r not in ('owner', 'staff') then raise exception 'Choose Owner or Staff'; end if;
+  if r = 'staff' and coalesce(p_shop_uid, '') = '' then raise exception 'Choose their shop'; end if;
   if length(p) = 10 then p := '91' || p; end if;
   if length(p) < 11 then raise exception 'Enter the 10-digit mobile number'; end if;
-  insert into phone_invites(org_id, phone, shop_uid) values (my_org(), p, p_shop_uid)
-  on conflict (org_id, phone) do update set shop_uid = excluded.shop_uid;
+  insert into phone_invites(org_id, phone, shop_uid, role) values (my_org(), p, case when r = 'owner' then null else p_shop_uid end, r)
+  on conflict (org_id, phone) do update set shop_uid = excluded.shop_uid, role = excluded.role;
 end $$;
 
--- owner: invite a staff member (by the e-mail they will sign up with) for one shop
-create or replace function public.invite_staff(p_email text, p_shop_uid text) returns void
+-- owner: invite a person (by the e-mail they will sign up with); p_role 'staff' (one shop) or 'owner' (all shops, full rights)
+drop function if exists public.invite_staff(text, text);
+create or replace function public.invite_staff(p_email text, p_shop_uid text, p_role text default 'staff') returns void
 language plpgsql security definer set search_path = public as $$
+declare r text := coalesce(p_role, 'staff');
 begin
-  if my_role() is distinct from 'owner' then raise exception 'Only the owner can add staff'; end if;
-  insert into invites(org_id, email, shop_uid) values (my_org(), lower(trim(p_email)), p_shop_uid)
-  on conflict (org_id, email) do update set shop_uid = excluded.shop_uid;
+  if my_role() is distinct from 'owner' then raise exception 'Only the owner can add people'; end if;
+  if r not in ('owner', 'staff') then raise exception 'Choose Owner or Staff'; end if;
+  if r = 'staff' and coalesce(p_shop_uid, '') = '' then raise exception 'Choose their shop'; end if;
+  insert into invites(org_id, email, shop_uid, role) values (my_org(), lower(trim(p_email)), case when r = 'owner' then null else p_shop_uid end, r)
+  on conflict (org_id, email) do update set shop_uid = excluded.shop_uid, role = excluded.role;
 end $$;
 
 -- the next number of a series ('INV|<shop uid>|INV|26-27', 'ST|26-27'). p_min: the highest number this device already
@@ -198,5 +218,5 @@ create policy rows_change on public.sync_rows for update using (
 drop policy if exists counters_none on public.counters;
 create policy counters_none on public.counters for select using (false);
 
-grant execute on function public.ensure_member(), public.invite_staff(text, text), public.invite_staff_phone(text, text),
+grant execute on function public.ensure_member(), public.invite_staff(text, text, text), public.invite_staff_phone(text, text, text),
   public.next_number(text, integer), public.push_rows(jsonb) to authenticated;

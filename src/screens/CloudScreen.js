@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { allShops } from '../db';
 import { fmtShow } from '../dt';
 import { GSection, G } from '../InvoiceUI';
-import { Btn, Dropdown, Field, s, C } from '../ui';
+import { Btn, Dropdown, Field, Segmented, s, C } from '../ui';
 import {
   cleanProjectUrl, cloudConfig, currentMember, eraseThisDevice, lastEmail, inviteStaff, inviteStaffPhone, linkPhone, onSyncStatus, saveCloudConfig, signIn, signOut, signUp,
   signedInUser, staffList, syncNow, verifyLinkPhone,
@@ -28,6 +28,7 @@ export default function CloudScreen() {
   const [shops, setShops] = useState([]);
   const [staffEmail, setStaffEmail] = useState('');
   const [staffShop, setStaffShop] = useState(null);
+  const [staffRole, setStaffRole] = useState('staff'); // add as 'staff' or 'owner'
   const [staff, setStaff] = useState([]);
 
   const [showMore, setShowMore] = useState(false); // signed in: only the sync status, the rest behind "Account and settings"
@@ -131,21 +132,34 @@ export default function CloudScreen() {
       </GSection>
 
       {member && member.role === 'owner' && (
-        <GSection title="Staff" startOpen={false}>
+        <GSection title="Owners and staff" startOpen={false}>
           <View style={{ padding: 12 }}>
             {staff.map(x => (
-              <Text key={x.who + x.role} style={{ color: C.ink, marginBottom: 4 }}>{x.who} {'•'} {x.role === 'owner' ? 'Owner' : `${x.role === 'invited' ? 'Invited' : 'Staff'}: ${shopName(x.shop_uid)}`}</Text>
+              <Text key={x.who + x.role} style={{ color: C.ink, marginBottom: 4 }}>{x.who} {'•'} {
+                x.role === 'owner' ? 'Owner'
+                  : x.role === 'invited' ? (x.as === 'owner' ? 'Invited as owner' : `Invited as staff: ${shopName(x.shop_uid)}`)
+                    : `Staff: ${shopName(x.shop_uid)}`}</Text>
             ))}
-            <Field label="Staff mobile number (or e-mail)" value={staffEmail} onChangeText={setStaffEmail} autoCapitalize="none" />
-            <Dropdown label="Their shop" value={staffShop} options={shops.map(x => ({ id: x.uid, label: x.name }))} onSelect={setStaffShop} />
-            <Btn title="Add staff" disabled={busy} onPress={() => {
+            <Text style={s.label}>Add as</Text>
+            <Segmented value={staffRole} onSelect={setStaffRole} gap={6}
+              options={[{ id: 'staff', label: 'Staff (one shop)' }, { id: 'owner', label: 'Owner (full rights)' }]} />
+            <Field label="Mobile number (or e-mail)" value={staffEmail} onChangeText={setStaffEmail} autoCapitalize="none" />
+            {staffRole === 'staff' && (
+              <Dropdown label="Their shop" value={staffShop} options={shops.map(x => ({ id: x.uid, label: x.name }))} onSelect={setStaffShop} />
+            )}
+            <Btn title={staffRole === 'owner' ? 'Add owner' : 'Add staff'} disabled={busy} onPress={() => {
               const v = staffEmail.trim(), isMail = v.includes('@');
-              if (isMail ? !/^\S+@\S+\.\S+$/.test(v) : v.replace(/\D/g, '').length !== 10) return Alert.alert('Enter the staff mobile number (10 digits) or e-mail');
-              if (!staffShop) return Alert.alert('Choose their shop');
-              if (isMail) run(() => inviteStaff(v, staffShop), 'Added. They can now create their account in their app with this e-mail.');
-              else run(() => inviteStaffPhone(v, staffShop), 'Added. They can now log in with OTP on this mobile number.');
+              if (isMail ? !/^\S+@\S+\.\S+$/.test(v) : v.replace(/\D/g, '').length !== 10) return Alert.alert('Enter the mobile number (10 digits) or e-mail');
+              if (staffRole === 'staff' && !staffShop) return Alert.alert('Choose their shop');
+              const ok = staffRole === 'owner' ? ' as an owner (all shops, full rights)' : '';
+              if (isMail) run(() => inviteStaff(v, staffShop, staffRole), `Added${ok}. They can now create their account in their app with this e-mail.`);
+              else run(() => inviteStaffPhone(v, staffShop, staffRole), `Added${ok}. They can now log in with OTP on this mobile number.`);
             }} />
-            <Text style={[s.mute, { fontSize: 12, marginTop: 6 }]}>Staff bill and add stock only for their shop, cannot delete, and do not see supplier invoices.</Text>
+            <Text style={[s.mute, { fontSize: 12, marginTop: 6 }]}>
+              {staffRole === 'owner'
+                ? 'An owner sees and changes everything: all shops, supplier invoices, deletes, and can add people. Add them here BEFORE they sign in for the first time.'
+                : 'Staff bill and add stock only for their shop, cannot delete, and do not see supplier invoices.'}
+            </Text>
           </View>
         </GSection>
       )}
