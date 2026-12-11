@@ -13,6 +13,7 @@ const TILES = [
   ['Buyers', 'Customers', 'Customer history', '👥', '#1FB5D6', '#E2F6FA'],
   ['Shop', 'Shop', 'Shop details and GST number', '🏪', '#2F6FED', '#E6EEFD'],
   ['Invoices', 'Supplier', 'Supplier invoices and purchase history', '🚚', '#3157C9', '#E6EBFA', { type: 'supplier' }],
+  ['Reports', 'Reports', 'Sales, stock availability and stock value', '📊', '#E0457B', '#FCE8EF'],
 ];
 
 // One number in the summary strip at the top

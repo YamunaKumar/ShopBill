@@ -265,13 +265,14 @@ export default function InventoryScreen({ route }) {
 
   const ql = q.toLowerCase();
   const shopSel = filterShop === null ? (activeId || 'all') : filterShop; // the billing shop first
-  // Sold: every line with a sale on a bill (or marked sold), shown with the quantity sold;
-  // a partly sold accessory line is in both In stock (what is left) and Sold (what was sold)
-  const view = show === 'sold'
-    ? items.filter(i => i.status === 'sold' || i.sold_qty > 0).map(i => ({ ...i, status: 'sold', qty: i.sold_qty > 0 ? i.sold_qty : (i.qty || 1) }))
-    : items;
+  // In stock: what is left of each line (its qty). Sold: every line with a sale on a bill (or marked sold), with the
+  // quantity sold. All = both, so a partly sold accessory line shows its in-stock part AND its sold part, and
+  // In stock + Sold = All (units and amounts). vkey: a unique key per shown part.
+  const stockPart = items.filter(i => i.status === 'in_stock').map(i => ({ ...i, vkey: `i${i.id}`, qty: Number(i.qty) || 0 }));
+  const soldPart = items.filter(i => i.status === 'sold' || i.sold_qty > 0)
+    .map(i => ({ ...i, vkey: `s${i.id}`, status: 'sold', qty: i.sold_qty > 0 ? i.sold_qty : (Number(i.qty) || 1) }));
+  const view = show === 'sold' ? soldPart : show === 'in_stock' ? stockPart : [...stockPart, ...soldPart];
   const list = view.filter(i =>
-    (show !== 'in_stock' || i.status === 'in_stock') &&
     (shopSel === 'all' || i.shop_id === shopSel) &&
     (filterCat === 'all' || (filterCat === 'phone' ? (i.category || 'phone') === 'phone' : filterCat === 'tv' ? i.category === 'tv'
       : filterCat === 'accessory' ? i.category === 'accessory' && (!filterSub || i.subcategory === filterSub)
@@ -293,15 +294,16 @@ export default function InventoryScreen({ route }) {
     const label = c === 'phone' ? 'Phones' : c === 'tv' ? 'TVs' : c === 'accessory' ? 'Accessories' : c;
     let x = catTotals.find(y => y.label === label);
     if (!x) { x = { label, units: 0, amount: 0 }; catTotals.push(x); }
-    const n = i.qty > 0 ? i.qty : 1;
+    const n = Number(i.qty) || 0;
     x.units += n; x.amount += n * (Number(i.price) || Number(i.cost) || 0);
   }
+  const allUnits = catTotals.reduce((n, x) => n + x.units, 0);
   const order = ['Phones', 'TVs', 'Accessories'];
   catTotals.sort((a, b) => (order.indexOf(a.label) + 1 || 9) - (order.indexOf(b.label) + 1 || 9));
   const inr = v => `₹ ${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   // the item popup: one stock item of a product
   const openGroup = openKey && products.find(g => g.key === openKey.key);
-  const openRows = openGroup ? openGroup.rows.filter(r => r.id === openKey.id) : [];
+  const openRows = openGroup ? openGroup.rows.filter(r => (openKey.vkey ? r.vkey === openKey.vkey : r.id === openKey.id)) : [];
   const isExpanded = (g, n) => (expanded ? !!expanded[g.key] : n === 0);
   const toggle = (g, n) => setExpanded(e => ({ ...(e || (products[0] ? { [products[0].key]: true } : {})), [g.key]: !isExpanded(g, n) }));
   // trash on one stock item
@@ -476,7 +478,7 @@ export default function InventoryScreen({ route }) {
               </View>
             )}
             <View style={sk.countBar}>
-              <Text style={{ fontWeight: '800', color: G.ink, fontSize: 17, flex: 1 }}>{products.length} {products.length === 1 ? 'item' : 'items'}</Text>
+              <Text style={{ fontWeight: '800', color: G.ink, fontSize: 17, flex: 1 }}>{products.length} {products.length === 1 ? 'item' : 'items'}<Text style={{ color: G.mute, fontWeight: '600', fontSize: 14 }}>{`  ·  ${allUnits} ${allUnits === 1 ? 'unit' : 'units'}`}</Text></Text>
               <View style={{ width: 210 }}><Dropdown value={sort} onSelect={setSort} options={SORTS} /></View>
             </View>
           </View>}
@@ -504,10 +506,10 @@ export default function InventoryScreen({ route }) {
         renderItem={({ item: g, index: n }) => {
           const i = g.rows[0];
           const phone = (i.category || 'phone') === 'phone', tv = i.category === 'tv';
-          const units = g.rows.reduce((u, r) => u + (r.qty > 0 ? r.qty : 1), 0);
+          const units = g.rows.reduce((u, r) => u + (Number(r.qty) || 0), 0);
           // the selling price is the main price: the group total is at the selling price (purchase price only when none is set)
           const sellOf = r => Number(r.price) || Number(r.cost) || 0;
-          const total = g.rows.reduce((u, r) => u + (r.qty > 0 ? r.qty : 1) * sellOf(r), 0);
+          const total = g.rows.reduce((u, r) => u + (Number(r.qty) || 0) * sellOf(r), 0);
           const rupee = v => `\u20B9 ${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
           const open = isExpanded(g, n);
           return (
@@ -535,10 +537,10 @@ export default function InventoryScreen({ route }) {
                       const sold = r.status === 'sold';
                       // phones: the IMEI; TVs: the quantity (Yamuna, 2026-12-11); others: Qty
                       const idLabel = phone ? 'IMEI No' : tv ? 'Quantity' : 'Qty';
-                      const idValue = phone ? (r.imei || 'Not entered') : String(r.qty > 0 ? r.qty : 1);
+                      const idValue = phone ? (r.imei || 'Not entered') : String(Number(r.qty) || 0);
                       return (
                         // one stock item: number, IMEI, price, In Stock / Sold, and its delete icon; tap the row to open it
-                        <TouchableOpacity key={r.id} activeOpacity={0.75} onPress={() => setOpenKey({ key: g.key, id: r.id })}
+                        <TouchableOpacity key={r.vkey || r.id} activeOpacity={0.75} onPress={() => setOpenKey({ key: g.key, id: r.id, vkey: r.vkey })}
                           style={[sk.unit, k === g.rows.length - 1 && { borderBottomWidth: 0 }]}>
                           <View style={sk.unitNo}><Text style={{ color: G.ink, fontWeight: '800', fontSize: 17 }}>{k + 1}</Text></View>
                           <View style={[{ flex: 1.7, paddingLeft: 12 }, sk.cellLine]}>

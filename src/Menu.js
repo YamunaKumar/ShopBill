@@ -3,7 +3,7 @@ import { Modal, Text, TouchableOpacity, View } from 'react-native';
 import { C } from './ui';
 
 export const MENU = [
-  ['Home', 'Home'], ['Bill', 'New bill'], ['Stock', 'Stock'], ['Transfers', 'Stock transfer'],['Buyers', 'Customers'], ['Invoices', 'Invoices'], ['Shop', 'Shop'], ['Cloud', 'Cloud sync'],
+  ['Home', 'Home'], ['Bill', 'New bill'], ['Stock', 'Stock'], ['Transfers', 'Stock transfer'],['Buyers', 'Customers'], ['Invoices', 'Invoices'], ['Reports', 'Reports'], ['Shop', 'Shop'], ['Cloud', 'Cloud sync'],
 ];
 
 // Hamburger button for the header. Opens the menu as a side sheet.

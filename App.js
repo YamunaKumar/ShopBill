@@ -25,6 +25,7 @@ import {hasSession, onSignedOut, startAutoSync} from './src/sync';
 import CloudScreen from './src/screens/CloudScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import GstSetupScreen from './src/screens/GstSetupScreen';
+import ReportsScreen from './src/screens/ReportsScreen';
 
 const Tab = createBottomTabNavigator();
 
@@ -246,6 +247,7 @@ export default function App() {
         <Tab.Screen name="Buyers" component={CustomersScreen} options={{title: 'Customers'}} />
         <Tab.Screen name="Invoices" component={InvoicesScreen} />
         <Tab.Screen name="Shop" component={ShopScreen} />
+        <Tab.Screen name="Reports" component={ReportsScreen} />
         <Tab.Screen
           name="Cloud"
           component={CloudScreen}

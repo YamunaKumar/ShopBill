@@ -12,7 +12,8 @@ export const Chevron = ({ up, color = '#0E5A3C' }) => (
 );
 
 // A section: dark green header with an icon and title; the pencil (when onEdit is given) and the chevron at the right.
-export function GSection({ icon, title, onEdit, editing, startOpen = true, children }) {
+// action: an extra header button (e.g. the chart / table switch), shown before the chevron.
+export function GSection({ icon, title, onEdit, editing, startOpen = true, action, children }) {
   const [on, setOn] = useState(startOpen);
   return (
     <View style={st.section}>
@@ -27,6 +28,7 @@ export function GSection({ icon, title, onEdit, editing, startOpen = true, child
             <Text style={{ color: G.dark, fontSize: 20 }}>{'✎'}</Text>
           </TouchableOpacity>
         )}
+        {action || null}
         <TouchableOpacity onPress={() => setOn(x => !x)} hitSlop={8} style={st.btn}><Chevron up={on} /></TouchableOpacity>
       </View>
       {on && <View>{children}</View>}
