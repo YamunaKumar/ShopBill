@@ -497,7 +497,8 @@ export async function deleteShop(id) {
     // its items sold on another shop's bill
     [await n('SELECT COUNT(*) n FROM inventory i WHERE i.shop_id=? AND EXISTS (SELECT 1 FROM invoice_lines l WHERE l.inventory_id = i.id)', [id]), 'sold item(s) on bills'],
     [await n('SELECT COUNT(*) n FROM purchases WHERE shop_id=?', [id]), 'supplier invoice(s)'],
-    [await n('SELECT COUNT(*) n FROM transfers WHERE from_shop=? OR to_shop=?', [id, id]), 'stock transfer(s)'],
+    // stock transfers do NOT block (Yamuna, 2026-12-12): they stay in the history, shown as "Deleted shop",
+    // and can no longer be reversed (reverseTransfer checks both shops)
   ].filter(([c]) => c > 0);
   if (used.length) {
     throw new Error(`This shop still has ${used.map(([c, w]) => `${c} ${w}`).join(', ')}. Only an empty shop can be deleted: move its stock to another shop with Stock transfer first.`);
@@ -531,6 +532,8 @@ export async function reverseTransfer(tid) {
   const t = await d.getFirstAsync('SELECT * FROM transfers WHERE id=?', [tid]);
   if (!t || t.status !== 'completed') throw new Error('Only a completed transfer can be reversed.');
   if (t.reverses_id) throw new Error('This transfer is itself a reversal.');
+  const shopsLeft = (await d.getFirstAsync('SELECT COUNT(*) n FROM shops WHERE id IN (?, ?)', [t.from_shop, t.to_shop])).n;
+  if (shopsLeft < 2) throw new Error('One of the shops of this transfer was deleted, so it cannot be reversed.');
   const lines = await d.getAllAsync('SELECT * FROM transfer_lines WHERE transfer_id=?', [tid]);
   const need = {};
   for (const l of lines) need[l.to_inv_id] = (need[l.to_inv_id] || 0) + l.qty;

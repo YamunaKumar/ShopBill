@@ -181,15 +181,18 @@ async function itemsReport(d, r, shop) {
 
 async function stockReport(d, shop) {
   const sh = shop === 'all' ? '' : ' AND shop_id=?';
-  const rows = await d.getAllAsync(`SELECT category, brand, subcategory, qty, cost, price FROM inventory WHERE status='in_stock' AND qty > 0${sh}`, shop === 'all' ? [] : [shop]);
-  const cats = new Map();
+  const rows = await d.getAllAsync(`SELECT name, category, brand, subcategory, color, storage, ram, imei, imei2, serial, qty, cost, price FROM inventory WHERE status='in_stock' AND qty > 0${sh}`, shop === 'all' ? [] : [shop]);
+  const cats = new Map(), brands = new Map();
   let units = 0, buy = 0, sell = 0;
   for (const x of rows) {
     const q = x.qty || 0, b = (x.cost || 0) * q, s = (x.price || x.cost || 0) * q;
     units += q; buy += b; sell += s;
     const c = catName(x.category);
     const a = cats.get(c) || { u: 0, b: 0, s: 0 }; a.u += q; a.b += b; a.s += s; cats.set(c, a);
+    const bn = String(x.brand || '').trim() || 'No brand';
+    const e = brands.get(bn) || { u: 0, b: 0, s: 0, units: [] }; e.u += q; e.b += b; e.s += s; e.units.push(x); brands.set(bn, e);
   }
+  const brandRows = [...brands].sort((p, q) => q[1].s - p[1].s);
   return {
     title: 'Stock value',
     sub: 'Stock in hand now',
@@ -204,6 +207,12 @@ async function stockReport(d, shop) {
         rows: [...cats].map(([k, v]) => [k, v.u, v.b, v.s]), total: ['Total', units, buy, sell],
         // pie chart of the selling value (shown first; the chart icon switches to the table)
         chart: { center: 'Selling value', parts: [...cats].map(([k, v]) => ({ label: k, value: v.s, note: `${v.u} ${v.u === 1 ? 'unit' : 'units'}` })) } },
+      // By brand (Yamuna, 2026-12-12, moved here from Stocks Availability): stock in hand per brand, pie of the selling value
+      { title: 'By brand', cols: [{ label: 'Brand' }, { label: 'Units', num: 1 }, { label: 'Purchase value', num: 2 }, { label: 'Selling value', num: 2 }],
+        rows: brandRows.map(([k, v]) => [k, v.u, v.b, v.s]), total: ['Total', units, buy, sell],
+        // drill-down (2026-12-12): tap a brand -> its models -> tap a model -> its colours / memory -> tap one -> the IMEI numbers
+        chart: { center: 'Selling value', amount: sell, amountLabel: 'Total selling value', drill: 'brand',
+          parts: brandRows.map(([k, v]) => ({ label: k, value: v.s, note: `${v.u} ${v.u === 1 ? 'unit' : 'units'}`, units: v.units })) } },
     ],
     notes: ['Purchase and selling values are with GST, as saved in stock. Items without a selling price use the purchase price.'],
   };
@@ -309,19 +318,44 @@ async function availabilityReport(d, r, shop) {
   const a = await inStockReport(d, r, shop), b = await itemsReport(d, r, shop);
   const top = b.cards.find(c => c.label === 'Top seller');
   // Items in stock (Yamuna, 2026-12-11): each item in hand now, with its units and value at selling price
-  const inv = await d.getAllAsync(`SELECT name, brand, category, subcategory, qty, price FROM inventory WHERE status='in_stock' AND qty > 0${shop === 'all' ? '' : ' AND shop_id=?'}`,
+  const inv = await d.getAllAsync(`SELECT name, brand, category, subcategory, color, storage, ram, imei, imei2, serial, qty, price FROM inventory WHERE status='in_stock' AND qty > 0${shop === 'all' ? '' : ' AND shop_id=?'}`,
     shop === 'all' ? [] : [shop]);
   const items = new Map();
   for (const x of inv) {
     const kind = [x.brand, x.category === 'accessory' ? x.subcategory : catName(x.category)].filter(Boolean).join(' · ');
     const k = `${x.name}|${kind}`;
-    const v = items.get(k) || { name: x.name || '-', kind, q: 0, t: 0 };
-    v.q += Number(x.qty) || 0; v.t += (Number(x.price) || 0) * (Number(x.qty) || 0); items.set(k, v);
+    const v = items.get(k) || { name: x.name || '-', kind, q: 0, t: 0, units: [] };
+    v.q += Number(x.qty) || 0; v.t += (Number(x.price) || 0) * (Number(x.qty) || 0); v.units.push(x); items.set(k, v);
   }
-  const rows = [...items.values()].sort((p, q) => q.t - p.t || q.q - p.q).map(v => [v.name, v.kind, v.q, r2(v.t)]);
+  const itemList = [...items.values()].sort((p, q) => q.t - p.t || q.q - p.q);
+  const rows = itemList.map(v => [v.name, v.kind, v.q, r2(v.t)]);
+  const unitNote = q => `${q} ${q === 1 ? 'unit' : 'units'}`;
+  // the same stock grouped by one field (Yamuna, 2026-12-12: colour, memory): pie parts by value, with units
+  const groupBy = (list, key) => {
+    const m = new Map();
+    for (const x of list) {
+      const k = String(key(x) || '').trim() || 'Not set';
+      const v = m.get(k) || { q: 0, t: 0, units: [] };
+      v.q += Number(x.qty) || 0; v.t += (Number(x.price) || 0) * (Number(x.qty) || 0); v.units.push(x); m.set(k, v);
+    }
+    return [...m].map(([label, v]) => ({ label, value: r2(v.t), note: unitNote(v.q), units: v.units }));
+  };
+  const phones = inv.filter(x => !x.category || x.category === 'phone'); // memory (storage) is a phone field
+  const stockValue = r2(rows.reduce((n, x) => n + x[3], 0));
   const stockTable = { title: 'Items in stock', cols: [{ label: 'Item' }, { label: 'Brand / type' }, { label: 'Qty', num: 1 }, { label: 'Amount', num: 2 }],
-    rows, total: ['Total', '', rows.reduce((n, x) => n + x[2], 0), r2(rows.reduce((n, x) => n + x[3], 0))],
-    chart: { center: 'Stock value', parts: rows.map(x => ({ label: x[0], value: x[3], note: `${x[2]} ${x[2] === 1 ? 'unit' : 'units'}` })) } };
+    rows, total: ['Total', '', rows.reduce((n, x) => n + x[2], 0), stockValue],
+    // the combo above the pie: by item, or the same stock by colour / by memory (2026-12-12)
+    chart: { modes: [
+      // drill-down (2026-12-12): By item: tap a model -> its colours / memory -> tap one -> the IMEI numbers;
+      // By colour / By memory: tap one -> the IMEI numbers
+      { id: 'brand', label: 'By brand', center: 'Stock value', drill: 'brand', amount: stockValue, amountLabel: 'Total stock value',
+        parts: groupBy(inv, x => x.brand).sort((p, q) => q.value - p.value) },
+      { id: 'item', label: 'By item', center: 'Stock value', drill: 'variants',
+        parts: itemList.map(v => ({ label: v.name, value: r2(v.t), note: unitNote(v.q), units: v.units })) },
+      { id: 'color', label: 'By colour', center: 'Stock value', drill: 'list', amount: stockValue, amountLabel: 'Total stock value', parts: groupBy(inv, x => x.color) },
+      { id: 'memory', label: 'By memory (phones)', center: 'Phones', drill: 'list', amount: r2(phones.reduce((n, x) => n + (Number(x.price) || 0) * (Number(x.qty) || 0), 0)),
+        amountLabel: 'Total phone stock value', parts: groupBy(phones, x => x.storage) },
+    ] } };
   return {
     title: 'Stocks Availability',
     cards: [...a.cards, ...(top ? [top] : [])],

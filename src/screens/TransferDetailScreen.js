@@ -18,7 +18,8 @@ export default function TransferDetailScreen({ route, navigation }) {
   const load = useCallback(async () => {
     const d = await db();
     const t = await d.getFirstAsync(
-      `SELECT t.*, f.name AS from_name, o.name AS to_name, r.number AS rev_of, x.number AS rev_by, x.id AS rev_by_id
+      `SELECT t.*, COALESCE(f.name, 'Deleted shop') AS from_name, COALESCE(o.name, 'Deleted shop') AS to_name,
+              (f.id IS NULL OR o.id IS NULL) AS shop_gone, r.number AS rev_of, x.number AS rev_by, x.id AS rev_by_id
          FROM transfers t LEFT JOIN shops f ON f.id=t.from_shop LEFT JOIN shops o ON o.id=t.to_shop
          LEFT JOIN transfers r ON r.id=t.reverses_id LEFT JOIN transfers x ON x.reverses_id=t.id WHERE t.id=?`, [id]);
     const lines = await d.getAllAsync('SELECT * FROM transfer_lines WHERE transfer_id=? ORDER BY id', [id]);
@@ -79,11 +80,13 @@ export default function TransferDetailScreen({ route, navigation }) {
         ))}
         <View style={st.total}><Text style={[st.totalT, { flex: 1 }]}>Total quantity</Text><Text style={st.totalT}>{units}</Text></View>
       </View>
-      {t.status === 'completed' && !t.reverses_id && (
+      {t.status === 'completed' && !t.reverses_id && !t.shop_gone && (
         <Btn title={busy ? 'Reversing...' : 'Reverse transfer'} kind="ghost" disabled={busy} onPress={reverse} />
       )}
       <Text style={[s.mute, { marginTop: 10, fontSize: 12 }]}>
-        A completed transfer cannot be deleted. Reverse it to move the same items back; both transfers stay in the history.
+        {t.shop_gone
+          ? 'One of the shops of this transfer was deleted, so this transfer cannot be reversed. It stays in the history.'
+          : 'A completed transfer cannot be deleted. Reverse it to move the same items back; both transfers stay in the history.'}
       </Text>
       {!!t.rev_by_id && <Btn title={`Open reversal ${t.rev_by}`} kind="ghost" style={{ marginTop: 10 }}
         onPress={() => navigation.navigate('TransferDetail', { id: t.rev_by_id, number: t.rev_by })} />}

@@ -1,10 +1,13 @@
 // Text reading (OCR) from the camera in the browser, with tesseract.js. Used by the web scanners only.
 // The reading files (about 5 MB) are downloaded the first time, so the first read needs internet.
-let workerReady = null;
-export const ocrWorker = () => (workerReady = workerReady || (async () => {
+// Two readers run side by side (2026-12-12, faster scan): two ways of reading the label at the same time.
+const POOL = 2;
+const workers = [];
+const makeWorker = i => (workers[i] = workers[i] || (async () => {
   const { createWorker } = await import('tesseract.js');
   return createWorker('eng');
-})().catch(e => { workerReady = null; throw e; }));
+})().catch(e => { workers[i] = null; throw e; }));
+export const ocrWorker = () => { for (let i = 1; i < POOL; i++) makeWorker(i).catch(() => {}); return makeWorker(0); };
 
 // A picture (video, photo bitmap or canvas) -> a canvas of the part inside `crop` ({ x, y, w, h } as fractions
 // of the picture), scaled to between `minW` and 2400 px wide (small text gets bigger, big phone photos faster).
@@ -13,7 +16,7 @@ export function prepare(src, crop = { x: 0, y: 0, w: 1, h: 1 }, minW = 1600, mod
   const W = src.videoWidth || src.width, H = src.videoHeight || src.height;
   if (!W || !H) return null;
   const sx = Math.round(W * crop.x), sy = Math.round(H * crop.y), sw = Math.round(W * crop.w), sh = Math.round(H * crop.h);
-  const k = Math.min(Math.max(1, minW / sw), 2400 / sw);
+  const k = Math.min(Math.max(1, minW / sw), Math.max(minW, 1600) / sw); // max 1600 px wide (was 2400): faster
   const c = document.createElement('canvas');
   c.width = Math.round(sw * k); c.height = Math.round(sh * k);
   const g = c.getContext('2d', { willReadFrequently: mode === 'bw' });
@@ -43,9 +46,9 @@ function toBlackWhite(g, w, h) {
 }
 
 // psm: tesseract page layout. '3' = normal blocks of text, '11' = scattered text (labels with barcodes and boxes).
-export async function readCanvas(c, psm = '3') {
+export async function readCanvas(c, psm = '3', i = 0) {
   if (!c) return '';
-  const w = await ocrWorker();
+  const w = await (i ? makeWorker(i) : ocrWorker());
   await w.setParameters({ tessedit_pageseg_mode: psm });
   const { data } = await w.recognize(c);
   return (data && data.text) || '';
@@ -55,12 +58,16 @@ export async function readCanvas(c, psm = '3') {
 // what each finds, and stops early once IMEI 1, model, RAM and storage are all there.
 // parse(text) -> { field: value }. done(p): enough found, stop early. Returns { p, raw }.
 export async function readLabel(src, crop, parse, done = p => p.imei && p.model && p.ram && p.storage) {
-  const tries = [['gray', '3'], ['gray', '11'], ['bw', '11'], ['color', '3'], ['bw', '3']];
+  // Faster (2026-12-12): read two ways at a time (one per reader), at most 2 rounds instead of 5 reads in a row,
+  // and the picture 1600 px wide instead of 2000.
+  const rounds = [[['gray', '3'], ['bw', '11']], [['gray', '11'], ['color', '3']]];
   let p = {}, raw = '';
-  for (const [mode, psm] of tries) {
-    const text = await readCanvas(prepare(src, crop, 2000, mode), psm);
-    raw += `\n${text}`;
-    p = mergeFound(p, parse(text));
+  for (const round of rounds) {
+    const texts = await Promise.all(round.map(([mode, psm], i) => readCanvas(prepare(src, crop, 1600, mode), psm, i % POOL)));
+    for (const text of texts) {
+      raw += `\n${text}`;
+      p = mergeFound(p, parse(text));
+    }
     if (done(p)) break;
   }
   // and once more on all the text together (a label word read in one try, its value in another)
@@ -88,8 +95,9 @@ export const readFrame = video => readCanvas(prepare(video));
 export async function takePhoto(video, track) {
   if (track && typeof window.ImageCapture === 'function') {
     try {
-      const blob = await new window.ImageCapture(track).takePhoto();
-      return await window.createImageBitmap(blob);
+      // a full camera photo can take seconds on some phones: wait at most 1.5 s, then use the video frame
+      const blob = await Promise.race([new window.ImageCapture(track).takePhoto(), new Promise(res => setTimeout(() => res(null), 1500))]);
+      if (blob) return await window.createImageBitmap(blob);
     } catch (e) { /* fall back to the video frame */ }
   }
   const c = document.createElement('canvas');

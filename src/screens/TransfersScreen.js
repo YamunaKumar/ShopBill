@@ -21,7 +21,7 @@ export default function TransfersScreen({ navigation }) {
   const canClear = currentMember()?.role !== 'staff';
   useFocusEffect(useCallback(() => {
     db().then(d => d.getAllAsync(
-      `SELECT t.*, f.name AS from_name, o.name AS to_name, COUNT(l.id) AS lines, COALESCE(SUM(l.qty),0) AS units
+      `SELECT t.*, COALESCE(f.name, 'Deleted shop') AS from_name, COALESCE(o.name, 'Deleted shop') AS to_name, COUNT(l.id) AS lines, COALESCE(SUM(l.qty),0) AS units
          FROM transfers t LEFT JOIN shops f ON f.id=t.from_shop LEFT JOIN shops o ON o.id=t.to_shop
          LEFT JOIN transfer_lines l ON l.transfer_id=t.id GROUP BY t.id ORDER BY t.id DESC`)).then(setList);
   }, [tick])); // eslint-disable-line react-hooks/exhaustive-deps

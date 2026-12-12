@@ -4,10 +4,10 @@ import { useFocusEffect } from '@react-navigation/native';
 import { allShops } from '../db';
 import { fmtInput, parseInput } from '../dt';
 import { GSection, Tile, G } from '../InvoiceUI';
-import { Btn, Chip, DateTimeField, Dropdown, s, C } from '../ui';
+import { Btn, Chip, DateTimeField, Dropdown, Segmented, s, C } from '../ui';
 import { PERIODS, REPORTS, buildReport, cellText, periodRange, reportCsv, reportHtml } from '../reports';
 import { printReport, saveCsv } from '../reportExport';
-import PieChart from '../PieChart';
+import PieChart, { pieParts } from '../PieChart';
 import BarChart from '../BarChart';
 import { money } from '../invoice';
 import { isStaff } from '../sync';
@@ -151,18 +151,107 @@ export default function ReportsScreen() {
 
 // a pie chart; with modes (In stock | Sold | All) a combo above it chooses which values it shows,
 // and the mode's total amount is shown under the pie
+// Drill-down (Yamuna, 2026-12-12), when the chart (or its mode) has `drill` and its parts carry `units` (stock rows).
+// Everything stays on this page; "‹ Back" goes up one level.
+//   'brand':    brand pie -> tap a brand: its models -> tap a model: Colour | Memory pie -> tap a slice: its IMEI list
+//   'variants': model pie -> tap a model: Colour | Memory pie -> tap a slice: its IMEI list
+//   'list':     tap a slice -> its IMEI list
+const STEPS = { brand: ['model', 'variant'], variants: ['variant'], list: [] };
+const BACK = { brand: 'brands', model: 'models' };
+const unitsText = n => `${n} ${n === 1 ? 'unit' : 'units'}`;
+const qtyOf = list => list.reduce((n, x) => n + (Number(x.qty) || 0), 0);
+function groupUnits(list, by) {
+  const m = new Map();
+  for (const x of list) {
+    const k = String((by === 'model' ? x.name : by === 'memory' ? x.storage : x.color) || '').trim() || 'Not set';
+    const v = m.get(k) || { units: [], t: 0 };
+    v.units.push(x); v.t += (Number(x.price) || 0) * (Number(x.qty) || 0); m.set(k, v);
+  }
+  return [...m].map(([label, v]) => ({ label, value: Math.round(v.t * 100) / 100, note: unitsText(qtyOf(v.units)), units: v.units }))
+    .sort((a, b) => b.value - a.value);
+}
+
+// the stock rows of one slice: model, colour / memory / RAM, IMEI 1 + 2 or serial, units
+function ImeiList({ title, units, onClose }) {
+  return (
+    <View style={st.imeiBox}>
+      <View style={st.imeiHead}>
+        <Text style={st.imeiTitle}>{title} – {unitsText(qtyOf(units))}</Text>
+        <TouchableOpacity onPress={onClose} accessibilityLabel="Close IMEI list" hitSlop={10}><Text style={st.imeiX}>✕</Text></TouchableOpacity>
+      </View>
+      {units.map((x, i) => {
+        const codes = [x.imei && `IMEI 1: ${x.imei}`, x.imei2 && `IMEI 2: ${x.imei2}`, x.serial && `Serial: ${x.serial}`].filter(Boolean);
+        return (
+          <View key={i} style={st.imeiRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={st.imeiName}>{x.name || '-'}</Text>
+              <Text style={st.imeiSub}>{[x.color, x.storage, x.ram && `${x.ram} RAM`].filter(Boolean).join(' · ') || ' '}</Text>
+              {codes.length ? codes.map(c => <Text key={c} style={st.imeiCode} selectable>{c}</Text>)
+                : <Text style={st.imeiSub}>No IMEI / serial (counted by quantity)</Text>}
+            </View>
+            <Text style={st.imeiQty}>{unitsText(Number(x.qty) || 0)}</Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
 function ChartView({ chart, mode, onMode }) {
   const fmt = chart.units ? v => `${v} ${v === 1 ? 'unit' : 'units'}` : v => `₹ ${money(v)}`;
   const m = chart.modes ? chart.modes.find(x => x.id === mode) || chart.modes[0] : chart;
+  const [path, setPath] = useState([]);    // the slices tapped so far, e.g. ['Vivo', 'Vivo Y39']
+  const [by, setBy] = useState('color');   // Colour | Memory switch
+  const [pick, setPick] = useState(null);  // the slice whose IMEIs are listed
+  useEffect(() => { setPath([]); setPick(null); }, [m.id, chart]);
+  const steps = STEPS[m.drill] || [];
+  // walk down the tapped path: the parts shown at each level
+  let parts = m.drill ? pieParts(m.parts) : m.parts, ok = true;
+  for (let i = 0; i < path.length && ok; i++) {
+    const p = parts.find(x => x.label === path[i] && x.units);
+    if (!p) { ok = false; break; }
+    parts = groupUnits(p.units, steps[i] === 'model' ? 'model' : by);
+  }
+  const depth = ok ? path.length : 0;
+  if (!ok && path.length) parts = m.drill ? pieParts(m.parts) : m.parts;
+  const step = depth ? steps[depth - 1] : null;      // what this level shows: 'model' | 'variant' | null (the first pie)
+  const canOpen = depth < steps.length;              // tapping a slice opens the next level
+  const listed = !canOpen && pick && parts.find(p => p.label === pick && p.units);
+  const onPick = !m.drill ? undefined : canOpen ? l => { setPath([...path.slice(0, depth), l]); setBy('color'); setPick(null); } : setPick;
+  const nextStep = steps[depth];
+  const hint = !m.drill || listed ? null
+    : nextStep === 'model' ? 'Tap a brand to see its models.'
+    : nextStep === 'variant' ? 'Tap a model to see its colours and memory.'
+    : step === 'variant' ? `Tap a ${by === 'memory' ? 'memory size' : 'colour'} to see its IMEI numbers.`
+    : 'Tap a slice or a name to see its IMEI numbers.';
+  const levelNames = [m.drill === 'brand' ? 'brand' : 'model', ...steps];
+  const backTo = depth ? BACK[levelNames[depth - 1]] : null;
+  const shown = path.slice(0, depth);
   return (
     <View>
-      {!!chart.modes && (
+      {!!chart.modes && !depth && (
         <View style={st.modeRow}>
           <Dropdown inline value={m.id} options={chart.modes.map(x => ({ id: x.id, label: x.label }))} onSelect={onMode} />
         </View>
       )}
-      <PieChart parts={m.parts} centerLabel={m.center} fmt={fmt} />
-      {m.amount != null && (
+      {depth > 0 && (
+        <>
+          <TouchableOpacity onPress={() => { setPath(shown.slice(0, -1)); setPick(null); }} style={st.backRow} accessibilityRole="button">
+            <Text style={st.backT}>‹ Back{backTo ? ` to ${backTo}` : ''}</Text>
+          </TouchableOpacity>
+          <Text style={st.drillTitle}>{shown.join(' › ')} – {unitsText(parts.reduce((n, p) => n + qtyOf(p.units || []), 0))}</Text>
+          {step === 'variant' && (
+            <View style={st.drillSeg}>
+              <Segmented value={by} options={[{ id: 'color', label: 'Colour' }, { id: 'memory', label: 'Memory' }]} onSelect={v => { setBy(v); setPick(null); }} />
+            </View>
+          )}
+        </>
+      )}
+      <PieChart parts={parts} centerLabel={depth ? shown[depth - 1] : m.center} fmt={depth ? v => `₹ ${money(v)}` : fmt}
+        onPick={onPick} picked={canOpen ? null : pick} hover={!canOpen} chevron={canOpen} />
+      {hint ? <Text style={st.drillHint}>{hint}</Text> : null}
+      {listed ? <ImeiList title={[...shown, listed.label].join(' · ')} units={listed.units} onClose={() => setPick(null)} /> : null}
+      {!depth && m.amount != null && (
         <View style={st.amtRow}>
           <Text style={st.amtL}>{m.amountLabel || 'Total amount'}</Text>
           <Text style={st.amtV}>₹ {money(m.amount)}</Text>
@@ -212,6 +301,20 @@ const st = StyleSheet.create({
   total: { backgroundColor: G.greenBg },
   note: { color: G.mute, fontSize: 12, marginTop: 6 },
   viewBtn: { paddingHorizontal: 8, paddingVertical: 4 },
+  backRow: { alignSelf: 'flex-start', paddingVertical: 6, paddingHorizontal: 4 },
+  backT: { color: C.btn, fontWeight: '700', fontSize: 15 },
+  drillTitle: { color: G.ink, fontSize: 17, fontWeight: '800', marginTop: 4, marginHorizontal: 4 },
+  drillSeg: { marginTop: 10, marginHorizontal: 4 },
+  drillHint: { color: G.mute, fontSize: 12, textAlign: 'center', marginBottom: 6 },
+  imeiBox: { borderWidth: 1, borderColor: G.line, borderRadius: 8, marginTop: 4, marginBottom: 8, backgroundColor: '#fff' },
+  imeiHead: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#E2F1EB', paddingVertical: 8, paddingHorizontal: 10, borderTopLeftRadius: 8, borderTopRightRadius: 8 },
+  imeiTitle: { flex: 1, color: '#14213D', fontWeight: '800', fontSize: 14 },
+  imeiX: { color: '#0E5A3C', fontSize: 16, fontWeight: '700' },
+  imeiRow: { flexDirection: 'row', paddingVertical: 8, paddingHorizontal: 10, borderTopWidth: 1, borderColor: G.line },
+  imeiName: { color: G.ink, fontWeight: '700', fontSize: 14 },
+  imeiSub: { color: G.mute, fontSize: 12, marginTop: 1 },
+  imeiCode: { color: G.ink, fontSize: 13, marginTop: 2, fontVariant: ['tabular-nums'] },
+  imeiQty: { color: '#1B7A3E', fontWeight: '700', fontSize: 13, marginLeft: 8 },
   modeRow: { paddingHorizontal: 12, paddingTop: 12, alignItems: 'flex-end' },
   amtRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: G.greenBg,
     marginHorizontal: 12, marginBottom: 12, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 8 },
