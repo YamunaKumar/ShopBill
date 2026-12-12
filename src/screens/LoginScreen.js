@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { G } from '../InvoiceUI';
 import { Btn, Field, s as ui, C } from '../ui';
 import { lastEmail, lastPhone, sendOtp, signIn, signUp, syncNow, verifyOtp } from '../sync';
@@ -149,12 +149,35 @@ export default function LoginScreen({ onDone }) {
             </TouchableOpacity>
           </View>
         </View>
+        <GetAndroidApp />
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
+// "Get the Android app" (Yamuna, 2026-12-12): only in the browser on an Android phone (not in the app itself,
+// not on a PC or iPhone). The link always gives the newest APK that GitHub built (see .github/workflows/build-apk.yml).
+export const APK_URL = 'https://github.com/YamunaKumar/ShopBill/releases/latest/download/ShopBill.apk';
+const onAndroidBrowser = () => Platform.OS === 'web' && typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || '');
+function GetAndroidApp() {
+  if (!onAndroidBrowser()) return null;
+  return (
+    <View style={st.apk}>
+      <Text style={st.apkT}>Faster box-label scanning in the Android app</Text>
+      <TouchableOpacity onPress={() => Linking.openURL(APK_URL)} style={st.apkBtn} accessibilityRole="button">
+        <Text style={st.apkBtnT}>Get the Android app</Text>
+      </TouchableOpacity>
+      <Text style={st.apkNote}>After the download, tap the file and Install. The first time, allow installs from Chrome.</Text>
+    </View>
+  );
+}
+
 const st = StyleSheet.create({
+  apk: { width: '100%', maxWidth: 420, marginTop: 14, padding: 14, borderRadius: 12, backgroundColor: '#E6F4EA', alignItems: 'center' },
+  apkT: { fontSize: 14, fontWeight: '700', color: '#14213D', textAlign: 'center' },
+  apkBtn: { marginTop: 10, backgroundColor: C.btn, borderRadius: 8, paddingVertical: 11, paddingHorizontal: 22 },
+  apkBtnT: { color: '#fff', fontWeight: '800', fontSize: 15 },
+  apkNote: { fontSize: 12, color: G.mute, marginTop: 8, textAlign: 'center' },
   page: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: 16 },
   card: { width: '100%', maxWidth: 420, backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: G.line, overflow: 'hidden' },
   head: { backgroundColor: G.head, paddingVertical: 22, alignItems: 'center' },

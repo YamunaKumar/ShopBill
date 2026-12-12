@@ -1,11 +1,17 @@
 # Builds the Android APK (release, signed with the debug key like the local build) and attaches it to the run:
 # GitHub > Actions > "Build APK" > the run > Artifacts > ShopBill-apk.
+# Also publishes it as a GitHub Release "ShopBill Android v1.0.<build no>" (2026-12-12), so this link always gives
+# the newest APK (the "Get the Android app" button on the browser login page):
+#   https://github.com/YamunaKumar/ShopBill/releases/latest/download/ShopBill.apk
 # Runs after every push to main, after each auto-merge of cloud-sync (started by auto-merge.yml), or by hand.
 name: Build APK
 on:
   workflow_dispatch:
   push:
     branches: [main]
+
+permissions:
+  contents: write   # to publish the Release
 
 concurrency:
   group: build-apk
@@ -24,6 +30,8 @@ jobs:
       - run: npm ci
       - name: Build the APK
         working-directory: android
+        env:
+          APK_VERSION_CODE: ${{ github.run_number }}
         run: |
           chmod +x gradlew
           set -o pipefail
@@ -45,3 +53,13 @@ jobs:
         with:
           name: ShopBill-apk
           path: android/app/build/outputs/apk/release/app-release.apk
+      - name: Publish the APK as a GitHub Release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk ShopBill.apk
+          v="1.0.${{ github.run_number }}"
+          gh release create "apk-v$v" ShopBill.apk --target "${{ github.sha }}" --latest \
+            --title "ShopBill Android v$v" \
+            --notes "Android app, build $v. Install: tap ShopBill.apk on the phone, then Install (first time: allow installs from Chrome)." 

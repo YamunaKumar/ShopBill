@@ -82,8 +82,9 @@ android {
         applicationId "com.shopbillrn"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // GitHub builds pass the build number (APK_VERSION_CODE), so each new APK is newer than the last; local builds = 1
+        versionCode (System.getenv("APK_VERSION_CODE") ?: "1").toInteger()
+        versionName "1.0." + (System.getenv("APK_VERSION_CODE") ?: "0")
     }
     signingConfigs {
         debug {

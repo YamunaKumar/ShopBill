@@ -29,6 +29,12 @@ const unitGroup = r => {
 };
 const withIds = r => ({ ...r, uid: ++uidSeq, group: unitGroup(r) || r.group || `${r.name}|${r.ean || ''}` });
 const blankHead = { supplierName: '', gstin: '', address: '', phone: '', invoiceNo: '', irn: '', total: '' };
+// Invoice typed by hand (Yamuna, 2026-12-12): a random number is filled in, e.g. MAN-261212-4821
+// (MAN = manual, the date, 4 random digits). It can be changed to the real supplier invoice number.
+const randomInvoiceNo = () => {
+  const t = new Date(), p = n => String(n).padStart(2, '0');
+  return `MAN-${String(t.getFullYear()).slice(2)}${p(t.getMonth() + 1)}${p(t.getDate())}-${Math.floor(1000 + Math.random() * 9000)}`;
+};
 
 // Supplier (purchase) invoices. The purchase date is the main date of the invoice and becomes the purchase date of every stock item.
 export default function PurchaseScreen() {
@@ -104,6 +110,7 @@ export default function PurchaseScreen() {
   };
 
   const setHead = k => v => setH(x => ({ ...x, [k]: v }));
+  const startHand = () => { setH(x => ({ ...x, invoiceNo: x.invoiceNo || randomInvoiceNo() })); setAdding(true); };
   const setL = k => v => setLn(x => ({ ...x, [k]: v }));
   // the selling price starts as the purchase rate (incl. GST) and follows it until it is typed
   // a new purchase price is also the selling price (change it after), unless the selling price came from the box MRP
@@ -404,7 +411,7 @@ export default function PurchaseScreen() {
     try {
       await createPurchase({
         shop, supplier: { name: h.supplierName.trim(), gstin: h.gstin, address: h.address, phone: h.phone },
-        invoiceNo: h.invoiceNo.trim(), irn: h.irn.trim(), purchaseDate: iso, invoiceTotal: Number(h.total) || 0, lines,
+        invoiceNo: h.invoiceNo.trim() || randomInvoiceNo(), irn: h.irn.trim(), purchaseDate: iso, invoiceTotal: Number(h.total) || 0, lines,
       });
       reset(); await load();
       Alert.alert('Supplier invoice saved', 'The items were added to stock. Their selling prices can be changed in the Stock menu.');
@@ -419,7 +426,7 @@ export default function PurchaseScreen() {
   if (!adding && isStaff()) {
     return (
       <ScrollView keyboardShouldPersistTaps="handled">
-        <Btn title="New supplier invoice" onPress={() => setAdding(true)} style={{ marginBottom: 10 }} />
+        <Btn title="New supplier invoice" onPress={startHand} style={{ marginBottom: 10 }} />
         <Text style={s.mute}>Type the supplier invoice by hand. The items go into your shop's stock. Saved supplier invoices are seen by the owner only.</Text>
       </ScrollView>
     );
@@ -430,7 +437,7 @@ export default function PurchaseScreen() {
     return (
       <ScrollView keyboardShouldPersistTaps="handled">
         <View style={[s.row, { marginBottom: 10 }]}>
-          <Btn title="New supplier invoice" onPress={() => setAdding(true)} style={{ flex: 1, marginRight: 8 }} />
+          <Btn title="New supplier invoice" onPress={startHand} style={{ flex: 1, marginRight: 8 }} />
           <Btn title={importing ? 'Reading PDF...' : 'Import'} kind="ghost" onPress={importPdf} disabled={importing} style={{ flex: 1 }} />
         </View>
         {importing && <Text style={[s.mute, { marginBottom: 8 }]}>Reading the invoice. This takes a few seconds per page.</Text>}
@@ -672,7 +679,7 @@ export default function PurchaseScreen() {
         {editInv ? (
           <View style={{ padding: 12 }}>
             <DateTimeField label="Purchase date and time (main date)" value={pdate} onChange={setPdate} />
-            <Field label="Supplier invoice number (optional)" value={h.invoiceNo} onChangeText={setHead('invoiceNo')} autoCapitalize="characters" />
+            <Field label="Supplier invoice number (random number filled in; type the real one if you have it)" value={h.invoiceNo} onChangeText={setHead('invoiceNo')} autoCapitalize="characters" />
             <Field label="Invoice total from the supplier invoice (to check)" value={h.total} onChangeText={v => setHead('total')(cleanAmount(v))} keyboardType="decimal-pad" />
           </View>
         ) : (

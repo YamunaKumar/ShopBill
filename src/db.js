@@ -5,20 +5,33 @@ import { isUnit, isUnitItem } from './catalog';
 import { installSync } from './syncCore';
 import { cloudConfig, cloudNumber, kickSync, syncNow } from './sync';
 
+// Immediate sync (Yamuna, 2026-12-12): every change to the shop data (insert / update / delete) starts a sync
+// 0.3 s later (one bill with all its lines = one sync). Device-only tables (kv, sync bookkeeping) do not count.
+// The sync's own writes use `d.quiet`, so a sync never starts another one by itself.
+const WRITE = /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i;
+const LOCAL_ONLY = /^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+(kv|sync_ctl|sync_deleted|sync_fkfix)\b/i;
+const isDataChange = sql => WRITE.test(sql) && !LOCAL_ONLY.test(sql);
+
 // Thin wrapper over op-sqlite so the rest of the app can use simple async helpers.
-const wrap = raw => ({
-  execAsync: async sql => { for (const q of sql.split(';').map(x => x.trim()).filter(Boolean)) await raw.execute(q); },
-  getAllAsync: async (sql, p = []) => (await raw.execute(sql, p)).rows,
-  getFirstAsync: async (sql, p = []) => (await raw.execute(sql, p)).rows[0] ?? null,
-  runAsync: async (sql, p = []) => { const r = await raw.execute(sql, p); return { lastInsertRowId: r.insertId, changes: r.rowsAffected }; },
-  withTransactionAsync: fn => raw.transaction(async () => { await fn(); }),
-});
+// changed(): called after a write to the shop data (null = quiet, for the sync itself)
+const wrap = (raw, changed) => {
+  const note = sql => { if (changed && isDataChange(sql)) changed(); };
+  return {
+    execAsync: async sql => { for (const q of sql.split(';').map(x => x.trim()).filter(Boolean)) { await raw.execute(q); note(q); } },
+    getAllAsync: async (sql, p = []) => (await raw.execute(sql, p)).rows,
+    getFirstAsync: async (sql, p = []) => (await raw.execute(sql, p)).rows[0] ?? null,
+    runAsync: async (sql, p = []) => { const r = await raw.execute(sql, p); note(sql); return { lastInsertRowId: r.insertId, changes: r.rowsAffected }; },
+    withTransactionAsync: fn => raw.transaction(async () => { await fn(); }),
+  };
+};
 
 let _ready;
 export const db = () => (_ready = _ready || init());
 
 async function init() {
-  const d = wrap(open({ name: 'shopbill.db' }));
+  const raw = open({ name: 'shopbill.db' });
+  const d = wrap(raw, () => kickSync(300));
+  d.quiet = wrap(raw, null);
   await d.execAsync(`
     CREATE TABLE IF NOT EXISTS shops(id INTEGER PRIMARY KEY, name TEXT, address TEXT, phone TEXT, gstin TEXT,
       state_code TEXT, prefix TEXT, terms TEXT, last_seq INTEGER DEFAULT 0, active INTEGER DEFAULT 0);

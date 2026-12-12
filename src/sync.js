@@ -78,7 +78,7 @@ async function ready() {
     if (r.error) throw new Error(r.error.message);
     member = (r.data && r.data[0]) || null;
     if (member) {
-      const d = await db();
+      const d = (await db()).quiet;
       // the data on this device belongs to one cloud account (data_org). Another account signs in here: clear the
       // device first, so it neither shows nor uploads the other account's shops, stock and bills (2026-12-11).
       const had = await kvGet(d, 'data_org');
@@ -208,7 +208,7 @@ const ERASE_TABLES = ['invoice_lines', 'invoices', 'transfer_lines', 'transfers'
   'inventory', 'products', 'customers', 'subcats', 'categories', 'fees', 'shops', 'sync_deleted', 'sync_fkfix'];
 const KEEP_TABLES = ['brands', 'hsn_master']; // starting lists: sent to the cloud again at the next sync
 export async function eraseThisDevice() {
-  await wipeLocal(await db());
+  await wipeLocal((await db()).quiet);
   await signOut();
 }
 // delete the shop data on this device without telling the cloud (see eraseThisDevice)
@@ -280,7 +280,7 @@ const remoteOf = c => ({
 export async function syncNow() {
   if (running) { again = true; return running; }
   running = (async () => {
-    const d = await db();
+    const d = (await db()).quiet; // the sync's own writes do not start another sync
     try {
       const c = await ready();
       if (!c) { setStatus({ state: 'off', pending: await pendingCount(d) }); return null; }
