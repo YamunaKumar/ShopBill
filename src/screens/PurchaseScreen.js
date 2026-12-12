@@ -178,12 +178,11 @@ export default function PurchaseScreen() {
     }
     if (!p) return Alert.alert('Could not read the label', `${text || 'Unknown error'}\n\nTry again in better light, or type the details.`);
     const map = [['imei', 'imei', 'IMEI 1'], ['imei2', 'imei2', 'IMEI 2'], ['name', 'model', 'model'], ['brand', 'brand', 'brand'],
-      ['color', 'color', 'colour'], ['ram', 'ram', 'RAM'], ['storage', 'storage', 'storage'], ['mrp', 'mrp', 'selling price (MRP)']].filter(([, k]) => p[k]);
+      ['color', 'color', 'colour'], ['ram', 'ram', 'RAM'], ['storage', 'storage', 'storage'], ['mrp', 'mrp', 'purchase price']].filter(([, k]) => p[k]);
     const got = map.map(([, , label]) => label);
-    // the MRP on the box is the selling price, and also the purchase price until one is typed (an empty purchase
-    // price only); changing the purchase price later no longer replaces the selling price (priceFixed)
+    // the price on the box fills the PURCHASE rate only, never the selling price (Yamuna, 2026-12-12)
     setLn(x => ({ ...x, ...Object.fromEntries(map.map(([field, k]) => [field, p[k]])),
-      ...(p.mrp ? { mrp: cleanAmount(p.mrp), price: cleanAmount(p.mrp), priceFixed: true, rate: String(x.rate || '').trim() ? x.rate : cleanAmount(p.mrp) } : {}) }));
+      ...(p.mrp ? { mrp: cleanAmount(p.mrp), rate: cleanAmount(p.mrp) } : {}) }));
     if (got.length) Alert.alert('Label read', `Filled: ${got.join(', ')}. Please check them.`);
     else Alert.alert('Nothing recognised', 'No IMEI, model, RAM or storage was found. Try again closer and in better light, or type the details.');
     return undefined;

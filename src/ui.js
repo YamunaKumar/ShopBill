@@ -18,7 +18,7 @@ export function DateTimeField({ label, value, onChange, style }) {
     <View style={[{ marginBottom: 10 }, style]}>
       <Text style={s.label}>{label}</Text>
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <TextInput style={[s.input, { flex: 1, marginRight: 8 }]} value={value} onChangeText={onChange} placeholder="YYYY-MM-DD HH:mm" placeholderTextColor="#9AA5A0" />
+        <TextInput style={[s.input, { flex: 1, minWidth: 0, marginRight: 8 }]} value={value} onChangeText={onChange} placeholder="YYYY-MM-DD HH:mm" placeholderTextColor="#9AA5A0" />
         <TouchableOpacity onPress={() => setOpen(true)} accessibilityLabel="Open the calendar" style={{ paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: C.btn, borderRadius: 6 }}>
           <CalendarIcon />
         </TouchableOpacity>

@@ -1,7 +1,7 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { FlatList, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { db, findPhoneByImei, findProductByEan, findManufacturer, hsnForType, phoneAddedText, upsertProduct } from '../db';
+import { db, findPhoneByImei, findProductByEan, hsnForType, phoneAddedText, upsertProduct } from '../db';
 import { fmtInput, parseInput } from '../dt';
 import { INCH_OPTIONS, catLabel, isUnit, itemTypeOf, validEan } from '../catalog';
 import Scanner from '../Scanner';
@@ -48,7 +48,6 @@ export default function InventoryScreen({ route }) {
   const [items, setItems] = useState([]);
   const subcats = useSubcats(); // built-in and added accessory types
   const [f, setF] = useState(blank);
-  const [mfr, setMfr] = useState('');            // manufacturer, from the Brand list
   const [eanMsg, setEanMsg] = useState('');
   const [pdate, setPdate] = useState(fmtInput()); // purchase date and time, today by default
   const [cat, setCat] = useState('phone');           // 'phone' | 'tv' | 'accessory'
@@ -82,7 +81,6 @@ export default function InventoryScreen({ route }) {
   };
   useFocusEffect(useCallback(() => { load(); }, []));
   const set = k => v => setF({ ...f, [k]: v });
-  React.useEffect(() => { let on = true; findManufacturer(f.brand).then(m => on && setMfr(m || '')); return () => { on = false; }; }, [f.brand]);
 
   // EAN: a known EAN fills the form from the Product table
   const onEan = async v => {
@@ -213,9 +211,8 @@ export default function InventoryScreen({ route }) {
     if (p.color) { n.color = p.color; got.push('colour'); }
     if (p.ram) { n.ram = p.ram; got.push('RAM'); }
     if (p.storage) { n.storage = p.storage; got.push('storage'); }
-    // the MRP on the box is also the selling price
-    // ...and the purchase price, when none was typed yet
-    if (p.mrp) { const m = cleanAmount(p.mrp); n.mrp = m; n.price = m; if (!String(n.cost || '').trim()) n.cost = m; got.push('selling price and purchase price'); }
+    // the price on the box fills the PURCHASE price only, never the selling price (Yamuna, 2026-12-12)
+    if (p.mrp) { const m = cleanAmount(p.mrp); n.mrp = m; n.cost = m; got.push('purchase price'); }
     if (isPhone && p.imei) { n.imei = p.imei; got.push('IMEI 1'); }
     if (isPhone && p.imei2) { n.imei2 = p.imei2; got.push('IMEI 2'); }
     if (p.serial) { n.serial = p.serial; got.push('serial no'); }
@@ -340,13 +337,7 @@ export default function InventoryScreen({ route }) {
               <Segmented value={cat} options={CATEGORIES} onSelect={switchCat} />
               {isPhone ? (
                 <View>
-                  <Btn title="Scan box label (auto-fill)" kind="ghost" onPress={() => setOcr('all')} style={{ marginBottom: 6 }} />
-                  <Text style={[s.mute, { marginBottom: 8 }]}>Fills IMEI 1, IMEI 2, serial no, brand, model, colour, RAM, storage and price. You can edit all of them.</Text>
-                  {!!raw && (
-                    <Text style={[s.mute, { marginBottom: 10 }]} numberOfLines={rawOpen ? undefined : 2} onPress={() => setRawOpen(!rawOpen)}>
-                      Text read from label (tap to {rawOpen ? 'hide' : 'see all'}): {raw}
-                    </Text>
-                  )}
+                  <Btn title="Scan box label (auto-fill)" kind="ghost" onPress={() => setOcr('all')} style={{ marginBottom: 10 }} />
                 </View>
               ) : cat === 'tv' ? null : (
                 <View>
@@ -354,32 +345,53 @@ export default function InventoryScreen({ route }) {
                   <SubcatChips value={sub} onSelect={x => { setSub(x); if (!editId) applyType('accessory', x); }} />
                 </View>
               )}
-              {/* first field: phones IMEI 1, TVs serial no. Scan = photo of the label, that value only */}
+              {/* Field order (Yamuna, 2026-12-12): IMEI 1, IMEI 2, Brand | Model, Colour | Purchase date, Memory, RAM, Serial no,
+                  Purchase date, prices, Qty. TVs: serial no first; accessories: no IMEI / serial. Scan = photo, that value only */}
               {isPhone ? (
-                <View style={s.row}>
-                  <Field style={{ flex: 1, marginRight: 8 }} label="IMEI 1" value={f.imei} onChangeText={set('imei')} keyboardType="number-pad" />
-                  <Btn title="Scan" kind="ghost" onPress={() => setOcr('imei')} style={{ marginTop: 8 }} />
-                </View>
+                <>
+                  <View style={s.row}>
+                    <Field style={{ flex: 1, marginRight: 8 }} label="IMEI 1" value={f.imei} onChangeText={set('imei')} keyboardType="number-pad" />
+                    <Btn title="Scan" kind="ghost" onPress={() => setOcr('imei')} style={{ marginTop: 8 }} />
+                  </View>
+                  <View style={s.row}>
+                    <Field style={{ flex: 1, marginRight: 8 }} label="IMEI 2 (dual SIM)" value={f.imei2} onChangeText={set('imei2')} keyboardType="number-pad" />
+                    <Btn title="Scan" kind="ghost" onPress={() => setOcr('imei2')} style={{ marginTop: 8 }} />
+                  </View>
+                </>
               ) : cat === 'tv' ? (
                 <View style={s.row}>
-                  <Field style={{ flex: 1, marginRight: 8 }} label="Serial number (optional)" value={f.serial} onChangeText={set('serial')} autoCapitalize="characters" />
+                  <Field style={{ flex: 1, marginRight: 8 }} label="Serial No (optional)" value={f.serial} onChangeText={set('serial')} autoCapitalize="characters" />
                   <Btn title="Scan" kind="ghost" onPress={() => setOcr('serial')} style={{ marginTop: 8 }} />
                 </View>
               ) : null /* accessories: no EAN and no serial number box */}
-              <DateTimeField label="Purchase date and time" value={pdate} onChange={setPdate} />
-              <Field label={isUnit(cat) ? 'Model name' : 'Item name'} value={f.name} onChangeText={set('name')} />
-              <View style={s.row}>
-                <Field style={{ flex: 1, marginRight: 8 }} label="Brand" value={f.brand} onChangeText={set('brand')} />
-                {cat === 'tv'
-                  ? <Field style={{ flex: 1 }} label="Inch" value={f.inch} onChangeText={v => set('inch')(v.replace(/[^\d.]/g, ''))} keyboardType="number-pad" />
-                  : <Field style={{ flex: 1 }} label="Colour" value={f.color} onChangeText={set('color')} />}
-              </View>
-              {cat === 'tv' && (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
-                  {INCH_OPTIONS.map(x => <Chip key={x} title={`${x} Inch`} on={f.inch === x} onPress={() => setF({ ...f, inch: x })} />)}
-                </ScrollView>
+              {cat === 'tv' ? (
+                <>
+                  <View style={s.row}>
+                    <Field style={{ flex: 1, marginRight: 8 }} label="Brand" value={f.brand} onChangeText={set('brand')} />
+                    <Field style={{ flex: 1 }} label="Inch" value={f.inch} onChangeText={v => set('inch')(v.replace(/[^\d.]/g, ''))} keyboardType="number-pad" />
+                  </View>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
+                    {INCH_OPTIONS.map(x => <Chip key={x} title={`${x} Inch`} on={f.inch === x} onPress={() => setF({ ...f, inch: x })} />)}
+                  </ScrollView>
+                </>
+              ) : (
+                // Brand and Model in one row, Colour and Purchase date in the next (Yamuna, 2026-12-12)
+                <View style={s.row}>
+                  <Field style={{ flex: 1, marginRight: 8 }} label="Brand" value={f.brand} onChangeText={set('brand')} />
+                  <Field style={{ flex: 1 }} label={isUnit(cat) ? 'Model' : 'Item name'} value={f.name} onChangeText={set('name')} />
+                </View>
               )}
-              {!!f.brand.trim() && <Text style={[s.mute, { marginBottom: 8 }]}>Manufacturer: {mfr || 'not in the Brand list'}</Text>}
+              {cat === 'tv' ? (
+                <>
+                  <Field label="Model" value={f.name} onChangeText={set('name')} />
+                  <DateTimeField label="Purchase Date" value={pdate} onChange={setPdate} />
+                </>
+              ) : (
+                <View style={[s.row, { alignItems: 'flex-start' }]}>
+                  <Field style={{ flex: 1, marginRight: 8 }} label="Color" value={f.color} onChangeText={set('color')} />
+                  <DateTimeField style={{ flex: 1, minWidth: 0 }} label="Purchase Date" value={pdate} onChange={setPdate} />
+                </View>
+              )}
               {isPhone && (
                 <View>
                   <Field label="Memory (storage)" value={f.storage} onChangeText={set('storage')} placeholder="e.g. 128 GB" style={{ marginBottom: 6 }} />
@@ -394,24 +406,15 @@ export default function InventoryScreen({ route }) {
                       <Chip key={r} title={r} on={f.ram === r} onPress={() => setF({ ...f, ram: f.ram === r ? '' : r })} />
                     ))}
                   </ScrollView>
-                </View>
-              )}
-              {isPhone && (
-                <View style={s.row}>
-                  <Field style={{ flex: 1, marginRight: 8 }} label="IMEI 2 (dual SIM)" value={f.imei2} onChangeText={set('imei2')} keyboardType="number-pad" />
-                  <Btn title="Scan" kind="ghost" onPress={() => setOcr('imei2')} style={{ marginTop: 8 }} />
-                </View>
-              )}
-              {/* serial number: phones only (TVs have it as the first field, accessories have none) */}
-              {isPhone && (
-                <View style={s.row}>
-                  <Field style={{ flex: 1, marginRight: 8 }} label="Serial number" value={f.serial} onChangeText={set('serial')} autoCapitalize="characters" />
-                  <Btn title="Scan" kind="ghost" onPress={() => setOcr('serial')} style={{ marginTop: 8 }} />
+                  <View style={s.row}>
+                    <Field style={{ flex: 1, marginRight: 8 }} label="Serial No" value={f.serial} onChangeText={set('serial')} autoCapitalize="characters" />
+                    <Btn title="Scan" kind="ghost" onPress={() => setOcr('serial')} style={{ marginTop: 8 }} />
+                  </View>
                 </View>
               )}
               <View style={s.row}>
-                <Field style={{ flex: 1, marginRight: 8 }} label="Purchase price" value={f.cost} onChangeText={v => set('cost')(cleanAmount(v))} keyboardType="decimal-pad" />
-                <Field style={{ flex: 1 }} label="Selling price (with GST)" value={f.price} onChangeText={v => set('price')(cleanAmount(v))} keyboardType="decimal-pad" />
+                <Field style={{ flex: 1, marginRight: 8 }} label="Purchase Price" value={f.cost} onChangeText={v => set('cost')(cleanAmount(v))} keyboardType="decimal-pad" />
+                <Field style={{ flex: 1 }} label="Selling Price (with GST)" value={f.price} onChangeText={v => set('price')(cleanAmount(v))} keyboardType="decimal-pad" />
               </View>
               <View style={s.row}>
                 {/* HSN and GST % are not shown: both are set by the item type (phone, headset ...) and still saved for the invoice;

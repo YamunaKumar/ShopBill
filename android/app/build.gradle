@@ -82,9 +82,12 @@ android {
         applicationId "com.shopbillrn"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        // GitHub builds pass the build number (APK_VERSION_CODE), so each new APK is newer than the last; local builds = 1
-        versionCode (System.getenv("APK_VERSION_CODE") ?: "1").toInteger()
-        versionName "1.0." + (System.getenv("APK_VERSION_CODE") ?: "0")
+        // GitHub builds pass the build number (APK_VERSION_CODE), so each new APK is newer than the last; local builds = 1.
+        // Written with = and a plain variable: "versionCode (x).toInteger()" is read by Groovy as versionCode(x), then
+        // .toInteger() on nothing, which failed the GitHub build with "Value is null" (2026-12-13).
+        def apkBuildNo = System.getenv("APK_VERSION_CODE") ?: "1"
+        versionCode = Integer.parseInt(apkBuildNo)
+        versionName = "1.0." + apkBuildNo
     }
     signingConfigs {
         debug {

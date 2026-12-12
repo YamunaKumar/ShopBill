@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Modal, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Btn, s, C } from './ui';
 import { findImeis, findLabelledImeis } from './ocrParse';
-import { readFrame } from './webOcr';
+import { readFrame } from './webLabel'; // printed IMEIs: PaddleOCR (was tesseract.js, 2026-12-12)
 
 // PC / browser version of the barcode scanner (same props as the phone's src/Scanner.js).
 //  - With a camera (installed app or browser tab): scans with the camera (zxing), with a torch where the camera has one.

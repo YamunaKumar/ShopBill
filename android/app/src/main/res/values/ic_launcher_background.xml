@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- the blue behind the app icon (Android 8+ adaptive icon) -->
+    <color name="ic_launcher_background">#0158CF</color>
+</resources>

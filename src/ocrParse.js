@@ -129,8 +129,12 @@ export function findRam(text) {
 
 // ---- MRP ----
 // an amount that is not a piece of a longer number (an IMEI on the next line is not a price)
-const AMOUNT = /(?<![\d,])(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d{3,7}(?:\.\d{1,2})?)(?![\d,])/g;
-const toNum = a => Number(String(a).replace(/,/g, ''));
+// an amount: 14,999 / 14, 999 / 1,49,999.00 / 14 999 / 14999 (2026-12-12: a comma or space between the digit groups
+// is part of the number, so "14, 999" is 14999, not 999)
+const GROUPED = '\\d{1,3}(?:\\s?,\\s?\\d{2,3}|\\s\\d{3}(?![A-Za-z]))+'; // a space joins only when no letters follow (999 128GB stays 999)
+const AMOUNT = new RegExp(`(?<![\\d,])(${GROUPED}(?:\\.\\d{1,2})?|\\d{3,7}(?:\\.\\d{1,2})?)(?![\\d,])`, 'g');
+// a whole number of rupees: commas and spaces removed, paise dropped (14,999.00 -> 14999)
+const toNum = a => Math.trunc(Number(String(a).replace(/[,\s]/g, '')) || 0);
 
 export function findMrp(text) {
   const ls = lines(text);
@@ -144,7 +148,7 @@ export function findMrp(text) {
   // 2) fallback: the largest amount with a rupee sign / Rs anywhere on the label
   let best = 0;
   for (const l of ls) {
-    for (const a of l.matchAll(/(?:₹|Rs\.?|INR)\s*(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d{3,7}(?:\.\d{1,2})?)/gi)) best = Math.max(best, toNum(a[1]));
+    for (const a of l.matchAll(new RegExp(`(?:₹|Rs\\.?|INR)\\s*(${GROUPED}(?:\\.\\d{1,2})?|\\d{3,7}(?:\\.\\d{1,2})?)`, 'gi'))) best = Math.max(best, toNum(a[1]));
   }
   return best >= 100 ? String(best) : '';
 }
