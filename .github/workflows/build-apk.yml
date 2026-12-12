@@ -37,6 +37,8 @@ jobs:
           set -o pipefail
           # phones only (arm): faster and smaller than also building the emulator (x86) versions
           ./gradlew assembleRelease --no-daemon --stacktrace -PreactNativeArchitectures=armeabi-v7a,arm64-v8a 2>&1 | tee build.log
+          cd android
+          ./gradlew assembleDebug --stacktrace --info
       - name: Show why it failed
         if: failure()
         working-directory: android
