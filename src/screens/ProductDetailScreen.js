@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { ScrollView, Text, View, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { db, findManufacturer } from '../db';
-import { fmtShow } from '../dt';
+import { fmtShow, fmtShowDate } from '../dt';
 import { money } from '../invoice';
 import { CATEGORIES, DEFAULT_SUB, catLabel, validEan } from '../catalog';
 import SubcatChips from '../SubcatChips';
@@ -169,7 +169,7 @@ export default function ProductDetailScreen({ route, navigation }) {
           <Text style={s.mute}>
             {i.status === 'sold' ? 'Sold' : `${i.qty} in stock`} · Cost {money(i.cost || 0)} · Price {money(i.price || 0)} · HSN {i.hsn} · GST {i.gst_rate}%
           </Text>
-          <Text style={s.mute}>Purchased {fmtShow(i.purchase_date || i.added_on)}</Text>
+          <Text style={s.mute}>Purchased {fmtShowDate(i.purchase_date || i.added_on)}</Text>
         </Card>
       ))}
       <Btn title="Back to Products" kind="ghost" onPress={() => navigation.navigate('Products')} style={{ marginBottom: 40 }} />

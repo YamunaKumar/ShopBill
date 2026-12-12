@@ -4,8 +4,10 @@ import { DEFAULT_SUB, INCH_OPTIONS, OTHER, RAM_OPTIONS, STORAGE_OPTIONS, catLabe
 import { luhnValid } from './invoiceParse';
 import { money } from './invoice';
 import Scanner from './Scanner';
+import OcrScanner from './OcrScanner';
+import { fmtDate, parseDate } from './dt';
 import SubcatChips from './SubcatChips';
-import { Btn, Card, Chip, Field, cleanAmount, s, C } from './ui';
+import { Btn, Card, Chip, DateTimeField, Field, cleanAmount, s, C } from './ui';
 
 // One product of the supplier invoice (same description + EAN on the PDF), opened from the item list and shown as ONE
 // item card:
@@ -26,14 +28,16 @@ const num = v => Number(v) || 0;
 const rupees = v => `₹ ${money(num(v))}`;
 const infoOf = r => ({ name: str(r.name), brand: str(r.brand), manufacturer: str(r.manufacturer), color: str(r.color), storage: str(r.storage),
   inch: str(r.inch) || (r.category === 'tv' ? guessInch(r.name) : ''),
-  ram: str(r.ram), subcategory: r.subcategory || (r.category === 'accessory' ? DEFAULT_SUB : '') });
+  ram: str(r.ram), subcategory: r.subcategory || (r.category === 'accessory' ? DEFAULT_SUB : ''),
+  pdate: r.purchase_date && !Number.isNaN(new Date(r.purchase_date).getTime()) ? fmtDate(new Date(r.purchase_date)) : '' });
 const unitOf = r => ({ imei: str(r.imei), imei2: str(r.imei2), serial: str(r.serial) });
 const imeiFixed = r => !!r.imei && (r.imeiLocked || r.saved); // read from the PDF, or saved
 
 // canDelete: false on a saved invoice (its stock is deleted with the whole invoice)
 // readOnly: view only (a sold item on a customer invoice): no pencil, trash, typing or Save
 // lockQty: the quantity cannot be changed (a saved supplier invoice)
-export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose, canDelete = true, title = 'Invoice item', readOnly = false, lockQty = false }) {
+// withDate: the purchase date can be changed in the edit form (one phone in Stock; rows carry purchase_date)
+export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose, canDelete = true, title = 'Invoice item', readOnly = false, lockQty = false, withDate = false }) {
   const first = items && items[0];
   const anySaved = !!items && items.some(r => r.saved);
   const [info, setInfo] = useState(() => (first ? infoOf(first) : {}));
@@ -44,6 +48,7 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
   const [dirty, setDirty] = useState(false);
   const [qtyIn, setQtyIn] = useState(() => String((first && parseInt(first.qty, 10)) || 1)); // typed quantity (other categories)
   const [scanFor, setScanFor] = useState(null); // { uid, k: 'imei' | 'imei2' }
+  const [serialScan, setSerialScan] = useState(false); // photo scan of the phone's serial number
 
   // keep one draft per unit (a unit may have been removed)
   useEffect(() => {
@@ -79,6 +84,7 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
     if (phone) {
       for (const r of items) {
         const u = units[r.uid];
+        if (imeiFixed(r) && !u.imei.trim()) return Alert.alert('Enter IMEI 1', 'IMEI 1 cannot be left empty. Type it or scan it.');
         for (const [k, name] of [['imei', 'IMEI 1'], ['imei2', 'IMEI 2']]) {
           const v = u[k].trim();
           if (!v) continue;
@@ -91,11 +97,18 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
         if (sn) seen.add(`sn:${sn}`);
       }
     }
+    let dateIso = null;
+    if (editInfo && dateEdit) {
+      dateIso = parseDate(info.pdate);
+      if (!dateIso) return Alert.alert('Check the purchase date', 'Use the format YYYY-MM-DD, for example 2026-11-30, or pick it in the calendar.');
+    }
     const patches = {};
     for (const r of items) {
       const u = units[r.uid];
       const pt = { saved: true, price: String(num(sell)), priceTyped: true };
       if (phone) Object.assign(pt, { imei: u.imei.trim(), imei2: u.imei2.trim(), serial: u.serial.trim() });
+      if (tv && one) pt.serial = u.serial.trim().toUpperCase();
+      if (dateIso) pt.purchase_date = dateIso;
       if (canQty) pt.qty = qty;
       if (accLike) Object.assign(pt, { category: 'accessory', subcategory: info.subcategory });
       if (editInfo) {
@@ -126,14 +139,24 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
   };
   const pendingImei = phone ? items.filter(r => !r.imei).length : 0;
   const saved = items.filter(r => r.saved).length;
-  // the two-column grid of the product details
-  // TVs: Inch instead of Colour
-  const cells = [['Brand', info.brand], tv ? ['Inch', info.inch ? `${info.inch} Inch` : ''] : ['Colour', info.color]];
+  // one phone / TV (a stock item): its IMEIs / serial are shown and edited in the Information section,
+  // not in a list under Price Information (Yamuna, 2026-12-13); several units (supplier invoice) keep the list
+  const one = items.length === 1 && (phone || tv);
+  const u1 = units[first.uid] || unitOf(first);
+  const dateEdit = withDate && phone && one;
+  const showList = (phone || items.some(r => r.serial)) && !one;
+  // the two-column grid of the product details (view)
+  const cells = [];
+  if (phone && one) cells.push(['IMEI 1', u1.imei], ['IMEI 2', u1.imei2]);
+  cells.push(['Brand', info.brand], tv ? ['Inch', info.inch ? `${info.inch} Inch` : ''] : ['Colour', info.color]);
+  if (dateEdit) cells.push(['Purchase Date', info.pdate]);
   if (phone) cells.push(['Memory', info.storage], ['RAM', info.ram]);
+  if (one) cells.push(['Serial No', u1.serial]);
   // other items: the model (from the invoice description) first and the HSN (from the invoice, fixed) last
   if (!phone && !tv) cells.unshift(['Model', info.name]);
   if (accLike) cells.push(['Accessory type', info.subcategory]);
-  if (!phone && !tv) cells.push(['HSN', str(first.hsn)]);
+  // no HSN for accessories (Yamuna, 2026-12-13); it is still saved and printed on the GST invoice
+  if (!phone && !tv && !accLike) cells.push(['HSN', str(first.hsn)]);
   const unitWord = phone ? 'IMEI Numbers' : 'Serial Numbers';
 
   return (
@@ -170,17 +193,39 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
             <Section title={infoTitle(cat)} startOpen>
               {editInfo ? (
                 <View style={{ padding: 10 }}>
-                  <Field label="Model name" value={info.name} onChangeText={setI('name')} />
-                  <View style={s.row}>
-                    <Field style={{ flex: 1, marginRight: 8 }} label="Brand" value={info.brand} onChangeText={setI('brand')} />
-                    {tv
-                      ? <Field style={{ flex: 1 }} label="Inch" value={info.inch} onChangeText={v => setI('inch')(v.replace(/[^\d.]/g, ''))} keyboardType="number-pad" />
-                      : <Field style={{ flex: 1 }} label="Colour" value={info.color} onChangeText={setI('color')} />}
-                  </View>
-                  {tv && (
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
-                      {INCH_OPTIONS.map(x => <Chip key={x} title={`${x} Inch`} on={info.inch === x} onPress={() => setI('inch')(x)} />)}
-                    </ScrollView>
+                  {/* phones, same order as Add stock (Yamuna, 2026-12-13): IMEI 1 (editable since 2026-12-13), IMEI 2, Brand | Model,
+                      Color | Purchase Date, Memory, RAM, Serial No (Scan). TVs: Brand, Model | Inch, Serial No last. */}
+                  {one && phone && (
+                    <View>
+                      <ImeiInput label="IMEI 1" value={u1.imei} onChange={setU(first.uid, 'imei')} onScan={() => setScanFor({ uid: first.uid, k: 'imei' })} />
+                      <ImeiInput label="IMEI 2" value={u1.imei2} onChange={setU(first.uid, 'imei2')} onScan={() => setScanFor({ uid: first.uid, k: 'imei2' })} />
+                    </View>
+                  )}
+                  {tv ? (
+                    <>
+                      <Field label="Brand" value={info.brand} onChangeText={setI('brand')} />
+                      <View style={s.row}>
+                        <Field style={{ flex: 1, marginRight: 8 }} label="Model" value={info.name} onChangeText={setI('name')} />
+                        <Field style={{ flex: 1 }} label="Inch" value={info.inch} onChangeText={v => setI('inch')(v.replace(/[^\d.]/g, ''))} keyboardType="number-pad" />
+                      </View>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
+                        {INCH_OPTIONS.map(x => <Chip key={x} title={`${x} Inch`} on={info.inch === x} onPress={() => setI('inch')(x)} />)}
+                      </ScrollView>
+                      {one && <Field label="Serial No" value={u1.serial} onChangeText={setU(first.uid, 'serial')} autoCapitalize="characters" />}
+                    </>
+                  ) : (
+                    <>
+                      <View style={s.row}>
+                        <Field style={{ flex: 1, marginRight: 8 }} label="Brand" value={info.brand} onChangeText={setI('brand')} />
+                        <Field style={{ flex: 1 }} label="Model" value={info.name} onChangeText={setI('name')} />
+                      </View>
+                      <View style={s.row}>
+                        <Field style={{ flex: 1, marginRight: 8 }} label="Color" value={info.color} onChangeText={setI('color')} />
+                        {dateEdit
+                          ? <DateTimeField dateOnly style={{ flex: 1, minWidth: 0 }} label="Purchase Date" value={info.pdate} onChange={setI('pdate')} />
+                          : <View style={{ flex: 1 }} />}
+                      </View>
+                    </>
                   )}
                   {accLike && (
                     <View>
@@ -188,7 +233,7 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
                       <SubcatChips value={info.subcategory} onSelect={setI('subcategory')} />
                     </View>
                   )}
-                  {!phone && !tv && (
+                  {!phone && !tv && !accLike && (
                     <View>
                       <Text style={s.label}>HSN (from the invoice)</Text>
                       <Text style={[s.input, st.box, st.fixed, { marginBottom: 6 }]}>{str(first.hsn) || '-'}</Text>
@@ -204,6 +249,12 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
                       <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
                         {RAM_OPTIONS.map(x => <Chip key={x} title={x} on={info.ram === x} onPress={() => setI('ram')(info.ram === x ? '' : x)} />)}
                       </ScrollView>
+                      {one && (
+                        <View style={[s.row, { marginTop: 10 }]}>
+                          <Field style={{ flex: 1, marginRight: 8 }} label="Serial No" value={u1.serial} onChangeText={setU(first.uid, 'serial')} autoCapitalize="characters" />
+                          <Btn title="Scan" kind="ghost" onPress={() => setSerialScan(true)} style={{ marginTop: 8 }} />
+                        </View>
+                      )}
                     </View>
                   )}
                 </View>
@@ -252,7 +303,7 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
               </View>
 
               {/* IMEI / serial numbers, numbered. A phone opens to type or scan what is missing. */}
-              {(phone || items.some(r => r.serial)) && (
+              {showList && (
                 <View style={{ paddingHorizontal: 10, paddingBottom: 10 }}>
                   <Section title={`${unitWord} (${items.length})`} startOpen small>
                     <View style={st.list}>
@@ -274,9 +325,7 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
                             </TouchableOpacity>
                             {phone && open && (
                               <View style={{ marginTop: 8 }}>
-                                {!imeiFixed(r) && (
-                                  <ImeiInput label="IMEI 1" value={u.imei} onChange={setU(r.uid, 'imei')} onScan={() => setScanFor({ uid: r.uid, k: 'imei' })} />
-                                )}
+                                <ImeiInput label="IMEI 1" value={u.imei} onChange={setU(r.uid, 'imei')} onScan={() => setScanFor({ uid: r.uid, k: 'imei' })} />
                                 <ImeiInput label="IMEI 2 (optional)" value={u.imei2} onChange={setU(r.uid, 'imei2')} onScan={() => setScanFor({ uid: r.uid, k: 'imei2' })} />
                                 <Field label="Serial number" value={u.serial} onChangeText={setU(r.uid, 'serial')} autoCapitalize="characters" />
                               </View>
@@ -299,6 +348,9 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
       <Scanner visible={!!scanFor} onClose={() => setScanFor(null)} hint="Point at the IMEI barcode (15 digits)"
         accept={v => /^\d{15}$/.test(v)}
         onScan={v => { const f = scanFor; setScanFor(null); if (f) setU(f.uid, f.k)(v); }} />
+      {/* the phone's serial number: the same photo label scan as Add stock, that field only */}
+      <OcrScanner visible={serialScan} only={['serial']} onClose={() => setSerialScan(false)}
+        onResult={p => { setSerialScan(false); if (p && p.serial) setU(first.uid, 'serial')(p.serial); else Alert.alert('No Serial No found', 'Take the photo again closer, or type it.'); }} />
     </Modal>
   );
 }
@@ -349,6 +401,7 @@ const st = StyleSheet.create({
   card: { padding: 0, overflow: 'hidden' },
   header: { flexDirection: 'row', alignItems: 'center', padding: 14, borderBottomWidth: 1, borderColor: LINE },
   title: { fontSize: 20, fontWeight: '800', color: NAVY },
+  plain: { fontSize: 17, fontWeight: '700', color: NAVY, letterSpacing: 0.5 },
   icon: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, alignItems: 'center', justifyContent: 'center', marginLeft: 2 },
   section: { borderWidth: 1, borderColor: LINE, borderRadius: 10, marginHorizontal: 10, marginTop: 12, overflow: 'hidden', backgroundColor: '#fff' },
   secHead: { flexDirection: 'row', alignItems: 'center', backgroundColor: SHADE, paddingHorizontal: 10, paddingVertical: 10 },

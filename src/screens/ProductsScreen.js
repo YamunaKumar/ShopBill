@@ -3,7 +3,7 @@ import { FlatList, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native';
 import { db } from '../db';
 import { catLabel } from '../catalog';
-import { Card, s, C } from '../ui';
+import { Card, s, C, SearchBox } from '../ui';
 
 // The Products list: one row per HSN + barcode. Tap a product to see all its details and its stock items;
 // it can be edited there.
@@ -27,7 +27,7 @@ export default function ProductsScreen({ navigation }) {
         ListHeaderComponent={
           <View>
             <Text style={s.label}>Search EAN, Article No., model, brand, manufacturer or HSN</Text>
-            <TextInput style={[s.input, { marginBottom: 8 }]} value={q} onChangeText={setQ} />
+            <SearchBox style={{ marginBottom: 8 }} value={q} onChangeText={setQ} />
             <Text style={[s.mute, { marginBottom: 8 }]}>{list.length} product(s). Tap a product to see all its details and edit it.</Text>
           </View>}
         ListEmptyComponent={<Text style={s.mute}>No products yet.</Text>}

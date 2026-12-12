@@ -30,13 +30,16 @@ async function loadUser() {
 }
 
 export const MENU = [
-  ['Home', 'Home'], ['Bill', 'New bill'], ['Stock', 'Stock'], ['Transfers', 'Stock transfer'],['Buyers', 'Customers'], ['Invoices', 'Invoices'], ['Reports', 'Reports'], ['Shop', 'Shop'], ['Cloud', 'Cloud sync'],
+  ['Home', 'Home'], ['Bill', 'New bill'], ['Stock', 'Stock'], ['Transfers', 'Stock transfer'],['Buyers', 'Customers'],
+  // Invoices opens its two sub-items (Yamuna, 2026-12-13)
+  ['InvoicesMenu', 'Invoices', [['Invoices', 'Customer invoices'], ['SupplierInvoices', 'Supplier invoices']]], ['Reports', 'Reports'], ['Shop', 'Shop'], ['Cloud', 'Cloud sync'],
 ];
 
 // Hamburger button for the header. Opens the menu as a side sheet.
 export function MenuButton({ navigation, current, color = C.ink }) {
   const [open, setOpen] = useState(false);
   const [me, setMe] = useState(null);
+  const [subOpen, setSubOpen] = useState({}); // the menu items whose sub-items are shown
   useEffect(() => { if (open) loadUser().then(setMe).catch(() => setMe(null)); }, [open]);
   return (
     <View>
@@ -63,12 +66,34 @@ export function MenuButton({ navigation, current, color = C.ink }) {
                 {me.shop ? <Text numberOfLines={2} style={{ marginTop: 8, fontSize: 13, color: '#0E5A3C' }}>🏪 {me.shop}</Text> : null}
               </View>
             ) : null}
-            {MENU.filter(([name]) => !(isStaff() && OWNER_ONLY.includes(name))).map(([name, label]) => (
-              <TouchableOpacity key={name} onPress={() => { setOpen(false); navigation.navigate(name); }}
-                style={{ paddingVertical: 14, paddingHorizontal: 20, backgroundColor: current === name ? C.mainSoft : '#fff' }}>
-                <Text style={{ fontSize: 16, color: C.ink, fontWeight: current === name ? '700' : '400' }}>{label}</Text>
-              </TouchableOpacity>
-            ))}
+            {MENU.filter(([name]) => !(isStaff() && OWNER_ONLY.includes(name))).map(([name, label, subs]) => {
+              if (!subs) {
+                return (
+                  <TouchableOpacity key={name} onPress={() => { setOpen(false); navigation.navigate(name); }}
+                    style={{ paddingVertical: 14, paddingHorizontal: 20, backgroundColor: current === name ? C.mainSoft : '#fff' }}>
+                    <Text style={{ fontSize: 16, color: C.ink, fontWeight: current === name ? '700' : '400' }}>{label}</Text>
+                  </TouchableOpacity>
+                );
+              }
+              // a parent item: tap to show / hide its sub-items (shown when one of them is the open page)
+              const here = subs.some(([n]) => n === current);
+              const shown = subOpen[name] ?? here;
+              return (
+                <View key={name}>
+                  <TouchableOpacity onPress={() => setSubOpen(o => ({ ...o, [name]: !shown }))} accessibilityLabel={`${label}: ${shown ? 'hide' : 'show'} the sub menu`}
+                    style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 20 }}>
+                    <Text style={{ flex: 1, fontSize: 16, color: C.ink, fontWeight: here ? '700' : '400' }}>{label}</Text>
+                    <Text style={{ fontSize: 14, color: '#0E5A3C' }}>{shown ? '▾' : '▸'}</Text>
+                  </TouchableOpacity>
+                  {shown && subs.map(([n, l]) => (
+                    <TouchableOpacity key={n} onPress={() => { setOpen(false); navigation.navigate(n); }}
+                      style={{ paddingVertical: 12, paddingLeft: 38, paddingRight: 20, backgroundColor: current === n ? C.mainSoft : '#fff' }}>
+                      <Text style={{ fontSize: 15, color: C.ink, fontWeight: current === n ? '700' : '400' }}>{l}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              );
+            })}
             <View style={{ height: 1, backgroundColor: C.line, marginVertical: 8, marginHorizontal: 20 }} />
             <TouchableOpacity onPress={() => { setOpen(false); askLogout(); }} accessibilityLabel="Log out"
               style={{ paddingVertical: 14, paddingHorizontal: 20 }}>

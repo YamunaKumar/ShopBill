@@ -6,7 +6,7 @@ import { fmtInput, fmtShow, parseInput } from '../dt';
 import { catLabel, isUnitItem } from '../catalog';
 import { G } from '../InvoiceUI';
 import { useShop } from '../useShop';
-import { Btn, Chip, DateTimeField, Dropdown, s, C } from '../ui';
+import { Btn, Chip, DateTimeField, Dropdown, s, C, SearchBox } from '../ui';
 
 // New stock transfer in three steps, then the result:
 //  1 Shops: From shop and To shop (never the same) and the transfer date;
@@ -197,7 +197,7 @@ export default function NewTransferScreen({ navigation, route }) {
       )}
       {step === 2 && (
         <View style={{ flex: 1 }}>
-          <TextInput style={[s.input, { marginBottom: 8 }]} value={q} onChangeText={setQ} placeholder="Search product, brand, EAN or IMEI" placeholderTextColor="#8A9692" />
+          <SearchBox style={{ marginBottom: 8 }} value={q} onChangeText={setQ} placeholder="Search product, brand, EAN or IMEI" />
           <View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 8, flexGrow: 0 }}>
               {TYPES.filter(([id]) => id === 'all' || counts[id]).map(([id, label]) => <Chip key={id} title={`${label} (${counts[id]})`} on={type === id} onPress={() => setType(id)} />)}

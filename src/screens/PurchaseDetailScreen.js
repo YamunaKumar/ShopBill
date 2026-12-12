@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { Modal, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { db, findManufacturer } from '../db';
-import { fmtShow } from '../dt';
+import { fmtShow, fmtShowDate } from '../dt';
 import { money } from '../invoice';
 import { Btn, Card, H, s, C } from '../ui';
 
@@ -49,7 +49,7 @@ export default function PurchaseDetailScreen({ route }) {
         <Card style={{ backgroundColor: C.mainSoft }}>
           <Text style={{ fontSize: 17, fontWeight: '700', color: C.ink }}>Invoice {head.invoice_no || '(no number)'}</Text>
           <Text style={{ color: C.ink }}>{head.sname}</Text>
-          <Text style={s.mute}>Purchased {fmtShow(head.purchase_date)} · {head.shop_name}</Text>
+          <Text style={s.mute}>Purchased {fmtShowDate(head.purchase_date)} · {head.shop_name}</Text>
           <Text style={{ fontSize: 22, fontWeight: '700', color: C.ink, marginTop: 4 }}>₹ {money(head.total)}</Text>
         </Card>
         <H>Items ({items.length})</H>

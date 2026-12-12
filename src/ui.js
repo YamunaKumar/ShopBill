@@ -12,18 +12,19 @@ export const Field = ({ label, style, ...p }) => (
   </View>
 );
 // Date and time field: typed as YYYY-MM-DD HH:mm, or picked with the calendar icon (opens on the date in the field).
-export function DateTimeField({ label, value, onChange, style }) {
+// dateOnly: a date without time ("YYYY-MM-DD")
+export function DateTimeField({ label, value, onChange, style, dateOnly }) {
   const [open, setOpen] = useState(false);
   return (
     <View style={[{ marginBottom: 10 }, style]}>
       <Text style={s.label}>{label}</Text>
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <TextInput style={[s.input, { flex: 1, minWidth: 0, marginRight: 8 }]} value={value} onChangeText={onChange} placeholder="YYYY-MM-DD HH:mm" placeholderTextColor="#9AA5A0" />
+        <TextInput style={[s.input, { flex: 1, minWidth: 0, marginRight: 8 }]} value={value} onChangeText={onChange} placeholder={dateOnly ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm'} placeholderTextColor="#9AA5A0" />
         <TouchableOpacity onPress={() => setOpen(true)} accessibilityLabel="Open the calendar" style={{ paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: C.btn, borderRadius: 6 }}>
           <CalendarIcon />
         </TouchableOpacity>
       </View>
-      <Calendar visible={open} value={value} onPick={v => { setOpen(false); onChange(v); }} onClose={() => setOpen(false)} />
+      <Calendar visible={open} dateOnly={dateOnly} value={value} onPick={v => { setOpen(false); onChange(v); }} onClose={() => setOpen(false)} />
     </View>
   );
 }
@@ -116,6 +117,23 @@ export function Dropdown({ label, value, options, onSelect, inline }) {
     </View>
   );
 }
+// ✕ that empties a search box; shown only while something is typed (Yamuna, 2026-12-13: on every search in the app)
+export const ClearX = ({ value, onClear }) => (value ? (
+  <TouchableOpacity onPress={() => onClear('')} hitSlop={8} accessibilityLabel="Clear search"
+    style={{ paddingHorizontal: 8, alignSelf: 'stretch', justifyContent: 'center' }}>
+    <Text style={{ color: '#6B7772', fontSize: 17 }}>{'\u2715'}</Text>
+  </TouchableOpacity>
+) : null);
+
+// a search box: looks like s.input, with the ✕ clear icon at the right end
+export const SearchBox = ({ value, onChangeText, style, ...rest }) => (
+  <View style={[s.input, { flexDirection: 'row', alignItems: 'center', paddingVertical: 0, paddingRight: 0 }, style]}>
+    <TextInput value={value} onChangeText={onChangeText} placeholderTextColor="#8A9692" {...rest}
+      style={{ flex: 1, minWidth: 0, fontSize: 15, color: C.ink, paddingVertical: 8 }} />
+    <ClearX value={value} onClear={onChangeText} />
+  </View>
+);
+
 // Small barcode-style icon button for search fields.
 export const ScanIconButton = ({ onPress }) => (
   <TouchableOpacity onPress={onPress} accessibilityLabel="Scan barcode"

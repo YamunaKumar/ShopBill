@@ -1,10 +1,10 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { BackHandler, ScrollView, StyleSheet, Text, TouchableOpacity, View, Alert } from 'react-native';
+import { BackHandler, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { db, createPurchase, deletePurchase, findPhoneByImei, findProductByEan, findManufacturer, hsnForType, phoneAddedText } from '../db';
-import { fmtInput, fmtShow, parseInput } from '../dt';
+import { db, createPurchase, deletePurchase, findPhoneByImei, findProductByEan, hsnForType, phoneAddedText } from '../db';
+import { fmtDate, fmtShowDate, parseDate } from '../dt';
 import { money } from '../invoice';
-import { CATEGORIES, DEFAULT_SUB, RAM_OPTIONS, STORAGE_OPTIONS, catLabel, guessInch, isUnit, itemTypeOf, validEan } from '../catalog';
+import { CATEGORIES, DEFAULT_SUB, INCH_OPTIONS, RAM_OPTIONS, STORAGE_OPTIONS, catLabel, guessInch, isUnit, itemTypeOf, validEan } from '../catalog';
 import ImportGroup, { TrashIcon } from '../ImportGroup';
 import SubcatChips from '../SubcatChips';
 import { Badge, Chevron, G, GSection, Tile } from '../InvoiceUI';
@@ -14,10 +14,10 @@ import ShopPicker from '../ShopPicker';
 import { pickPdf, readInvoiceRows, parseInvoiceRows } from '../pdfImport';
 import { useShop } from '../useShop';
 import { isStaff } from '../sync';
-import { Btn, Chip, DateTimeField, Field, Segmented, cleanAmount, s, C } from '../ui';
+import { Btn, Chip, DateTimeField, ClearX, Dropdown, Field, ScanIconButton, Segmented, cleanAmount, s, C } from '../ui';
 
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/;
-const blankLine = { ean: '', category: 'phone', subcategory: DEFAULT_SUB, name: '', brand: '', color: '', storage: '', ram: '', imei: '', imei2: '', serial: '',
+const blankLine = { ean: '', category: 'phone', subcategory: DEFAULT_SUB, name: '', brand: '', color: '', storage: '', ram: '', inch: '', imei: '', imei2: '', serial: '',
   hsn: '85171300', gst_rate: '18', rate: '', disc: '', price: '', mrp: '', qty: '1' };
 // every invoice row gets its own id (kept when rows are removed or edited) and a group. Rows of the same group are
 // listed together and edited on one screen. A phone is its own item by IMEI 1 and a TV by its IMEI / serial number
@@ -42,13 +42,12 @@ export default function PurchaseScreen() {
   const [list, setList] = useState([]);
   const [adding, setAdding] = useState(false);
   const [h, setH] = useState(blankHead);
-  const [pdate, setPdate] = useState(fmtInput());
+  const [pdate, setPdate] = useState(fmtDate());
   const [rows, setRows] = useState([]);
   const [ln, setLn] = useState(blankLine);
   const [scan, setScan] = useState(null);
   const [ocr, setOcr] = useState(null); // label photo scan: 'all' (whole box label) | 'imei' | 'imei2' | 'serial' (that field only) | null
   const [saving, setSaving] = useState(false);
-  const [mfr, setMfr] = useState('');
   const [eanMsg, setEanMsg] = useState('');
   const [found, setFound] = useState(null); // product matched by EAN
   const [importing, setImporting] = useState(false);
@@ -66,6 +65,8 @@ export default function PurchaseScreen() {
   const [view, setView] = useState(null); // a saved invoice opened from the list: { p, shop }
   const [savedRows, setSavedRows] = useState({}); // purchase id -> its saved items, as invoice rows
   const [openGst, setOpenGst] = useState(null); // supplier GSTIN groups opened in the list: { gstin: true }; null = only the first
+  const [findQ, setFindQ] = useState('');       // list search: invoice no, supplier name or GSTIN (2026-12-13)
+  const [findShop, setFindShop] = useState('all'); // list shop combo
   const [listItem, setListItem] = useState(null); // a product tapped in the list: { pid: purchase id, key: product group }
   const [openGroup, setOpenGroup] = useState(null); // the group of items being edited
   const lastRows = useRef(null); // what was read from the PDF, to read it again after products are added
@@ -120,7 +121,6 @@ export default function PurchaseScreen() {
   const isTv = ln.category === 'tv';
   // phones: qty 1, one per IMEI. TVs: qty 1 per serial number when one is typed, otherwise qty is editable
   const oneEach = isPhone || (isTv && !!ln.serial.trim());
-  React.useEffect(() => { let on = true; findManufacturer(ln.brand).then(m => on && setMfr(m || '')); return () => { on = false; }; }, [ln.brand]);
   const applyType = async (c, sb) => {
     const h = await hsnForType(itemTypeOf(c, sb));
     setLn(x => (h ? { ...x, hsn: h.hsn, gst_rate: String(h.gst_rate) } : x));
@@ -168,6 +168,13 @@ export default function PurchaseScreen() {
   const onOcr = (p, text) => {
     const mode = ocr;
     setOcr(null);
+    // the scan icon in the list search box: the IMEI / serial read from the label goes into the search
+    if (mode === 'search') {
+      const v = p && (p.imei || p.imei2 || p.serial);
+      if (!v) return Alert.alert('No IMEI or serial found', `${text ? 'Text was read, but' : 'No text was read, so'} no IMEI or serial number was found. Take the photo again closer, or type it.`);
+      setFindQ(v);
+      return undefined;
+    }
     // the Scan button next to IMEI 1 / IMEI 2 / Serial no: only that field
     if (mode && mode !== 'all') {
       const v = p && p[mode];
@@ -238,7 +245,7 @@ export default function PurchaseScreen() {
   const reset = () => {
     setView(null);
     setEditSup(false); setEditInv(false); setEditShop(false);
-    setH(blankHead); setRows([]); setLn(blankLine); setPdate(fmtInput()); setImportNote([]); setHideEntry(false); setEntryPage(false); setAddedHere([]); setInvBuyer(null); setImportInfo('');
+    setH(blankHead); setRows([]); setLn(blankLine); setPdate(fmtDate()); setImportNote([]); setHideEntry(false); setEntryPage(false); setAddedHere([]); setInvBuyer(null); setImportInfo('');
     setImported(false); setKnownSup(null); setOpenGroup(null); lastRows.current = null; hsnFix.current = {}; setAdding(false);
   };
 
@@ -295,7 +302,7 @@ export default function PurchaseScreen() {
     // PDF is locked (imeiLocked); IMEI 2 and the serial number are typed on the item screen.
     setRows(r.lines.map(l => { const rate = String(Math.round(l.rate * 100) / 100); return withIds({ ...l, rate, price: l.price ? String(l.price) : rate, imeiLocked: l.category === 'phone' && !!l.imei,
       inch: l.category === 'tv' ? guessInch(l.name) : '' }); }));
-    setPdate(fmtInput(when));
+    setPdate(fmtDate(when));
     setImportNote(problems);
     setImported(true);
     setHideEntry(true);
@@ -330,7 +337,7 @@ export default function PurchaseScreen() {
     setView({ p: pu, shop: sh });
     setH({ supplierName: (sup && sup.name) || '', gstin: (sup && sup.gstin) || '', address: (sup && sup.address) || '', phone: (sup && sup.phone) || '',
       invoiceNo: pu.invoice_no || '', irn: pu.irn || '', total: String(pu.total) });
-    setPdate(fmtInput(new Date(pu.purchase_date)));
+    setPdate(fmtDate(new Date(pu.purchase_date)));
     setRows((savedRows[pu.id] || []).map(r => ({ ...r })));
     setImported(false); setImportNote([]); setImportInfo(''); setInvBuyer(null); setKnownSup(sup);
     setEditSup(false); setEditInv(false); setEditShop(false); setHideEntry(true); setAdding(true);
@@ -383,8 +390,8 @@ export default function PurchaseScreen() {
     if (saving) return;
     if (!shop) return Alert.alert('Choose a shop');
     if (!shop.gstin) return Alert.alert('Shop GST number missing', 'Add a GST number for this shop under Shop before entering supplier invoices.');
-    const iso = parseInput(pdate);
-    if (!iso) return Alert.alert('Check the purchase date', 'Use the format YYYY-MM-DD HH:mm, for example 2026-11-30 14:30.');
+    const iso = parseDate(pdate);
+    if (!iso) return Alert.alert('Check the purchase date', 'Use the format YYYY-MM-DD, for example 2026-11-30, or pick it in the calendar.');
     if (!h.supplierName.trim()) return Alert.alert('Enter the supplier name');
     // supplier GSTIN: optional on an invoice typed by hand (left empty = same-state supplier); a typed one must be valid
     if ((imported || h.gstin.trim()) && !GSTIN.test(h.gstin.trim())) {
@@ -431,20 +438,53 @@ export default function PurchaseScreen() {
     );
   }
   if (!adding) {
+    // the invoices that match the search and the shop combo
+    // one box searches everything (Yamuna, 2026-12-13): invoice no, supplier name / GSTIN, shop, and each item's
+    // category, type, brand, model, colour, memory, RAM, inch, IMEI 1/2, serial, EAN. Several words: all must match.
+    // An invoice whose own details match shows all its items; otherwise only the matching items show.
+    const words = findQ.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const hasAll = txt => words.every(w => txt.includes(w));
+    const invText = pu => [pu.invoice_no, pu.sname, pu.sgstin, pu.shop_name].join(' ').toLowerCase();
+    const itemText = r => [catLabel(r.category, r.subcategory), r.category === 'tv' ? 'television' : r.category, r.subcategory, r.name, r.brand, r.color,
+      r.storage, r.ram, r.inch && `${r.inch} inch`, r.imei, r.imei2, r.serial, r.ean].filter(Boolean).join(' ').toLowerCase();
+    const shownRows = {};
+    const found = list.filter(pu => {
+      if (findShop !== 'all' && String(pu.shop_id) !== findShop) return false;
+      const rows = savedRows[pu.id] || [];
+      if (!words.length) { shownRows[pu.id] = rows; return true; }
+      const it = invText(pu);
+      if (hasAll(it)) { shownRows[pu.id] = rows; return true; }
+      const hit = rows.filter(r => hasAll(`${it} ${itemText(r)}`));
+      shownRows[pu.id] = hit;
+      return hit.length > 0;
+    });
     // Saved supplier invoices, newest first: each with its items (the same rows as "Items on this Invoice") and its total.
     // Tap an invoice or one of its items to open it in the same page as an imported invoice.
     return (
       <ScrollView keyboardShouldPersistTaps="handled">
+        {/* search (invoice no, supplier name, supplier GSTIN) and, under it, the shop combo (Yamuna, 2026-12-13) */}
+        <View style={pg.search}>
+          <TextInput style={{ flex: 1, fontSize: 15, color: C.ink, paddingVertical: 10 }} value={findQ} onChangeText={setFindQ}
+            placeholder="Search invoice, supplier, IMEI, model, colour..." placeholderTextColor="#8A9692" autoCapitalize="none" />
+          <ClearX value={findQ} onClear={setFindQ} />
+          <ScanIconButton onPress={() => setOcr('search')} />
+        </View>
+        <OcrScanner visible={ocr === 'search'} only={['imei', 'imei2', 'serial']} anyOne noEdit onClose={() => setOcr(null)} onResult={onOcr} />
+        {/* the shop combo as wide as its text, at the right; then the two buttons (Yamuna, 2026-12-13) */}
+        <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 10 }}>
+          <Dropdown inline value={findShop} options={[{ id: 'all', label: 'All shops' }, ...shops.map(x => ({ id: String(x.id), label: x.name }))]} onSelect={setFindShop} />
+        </View>
         <View style={[s.row, { marginBottom: 10 }]}>
           <Btn title="New supplier invoice" onPress={startHand} style={{ flex: 1, marginRight: 8 }} />
           <Btn title={importing ? 'Reading PDF...' : 'Import'} kind="ghost" onPress={importPdf} disabled={importing} style={{ flex: 1 }} />
         </View>
         {importing && <Text style={[s.mute, { marginBottom: 8 }]}>Reading the invoice. This takes a few seconds per page.</Text>}
-        {!list.length && <Text style={s.mute}>No supplier invoices yet.</Text>}
+        {!list.length ? <Text style={s.mute}>No supplier invoices yet.</Text>
+          : !found.length && <Text style={s.mute}>No supplier invoices match.</Text>}
         {(() => {
           // invoices by supplier GSTIN, in the order of their newest invoice; the first group starts open
           const bySup = [];
-          for (const pu of list) {
+          for (const pu of found) {
             const key = pu.sgstin || `#${pu.supplier_id}`;
             let g = bySup.find(x => x.key === key);
             if (!g) { g = { key, gstin: pu.sgstin, name: pu.sname, items: [], sum: 0 }; bySup.push(g); }
@@ -473,7 +513,7 @@ export default function PurchaseScreen() {
                       <TouchableOpacity activeOpacity={0.8} onPress={() => openSaved(pu)} style={pg.invHead}>
                         <View style={{ flex: 1 }}>
                           <Text style={{ color: G.ink, fontWeight: '800', fontSize: 16 }}>{pu.sname}</Text>
-                          <Text style={{ color: G.mute, fontSize: 13 }}>Invoice {pu.invoice_no || '(no number)'} {'\u00B7'} {fmtShow(pu.purchase_date)}</Text>
+                          <Text style={{ color: G.mute, fontSize: 13 }}>Invoice {pu.invoice_no || '(no number)'} {'\u00B7'} {fmtShowDate(pu.purchase_date)}</Text>
                         </View>
                         <TouchableOpacity onPress={() => askDeletePurchase(pu)} accessibilityLabel="Delete this supplier invoice" hitSlop={10}
                           style={{ paddingHorizontal: 8, paddingVertical: 4 }}>
@@ -482,7 +522,7 @@ export default function PurchaseScreen() {
                         <Text style={{ color: G.ink, fontSize: 22, marginLeft: 4 }}>{'\u203A'}</Text>
                       </TouchableOpacity>
                       {/* the header opens the whole invoice; each product opens its own item popup */}
-                      {groupRows(savedRows[pu.id] || []).map(([k, rs]) => <ItemRow key={k} rs={rs} onPress={() => setListItem({ pid: pu.id, key: k })} />)}
+                      {groupRows(shownRows[pu.id] || []).map(([k, rs]) => <ItemRow key={k} rs={rs} onPress={() => setListItem({ pid: pu.id, key: k })} />)}
                     </View>
                   ))}
                   <View style={[pg.grand, { margin: 0, marginTop: 2 }]}>
@@ -497,15 +537,15 @@ export default function PurchaseScreen() {
             </View>
           ));
         })()}
-        {!!list.length && (
+        {!!found.length && (
           // the total of all the listed supplier invoices
           <View style={pg.allTotal}>
             <View style={{ flex: 1, paddingRight: 12, borderRightWidth: 1, borderColor: G.green }}>
               <Text style={{ fontWeight: '800', color: G.ink, fontSize: 16 }}>Total Invoice Amount</Text>
-              <Text style={{ color: G.ink }}>(All Suppliers)</Text>
+              <Text style={{ color: G.ink }}>{findQ.trim() || findShop !== 'all' ? '(Invoices listed)' : '(All Suppliers)'}</Text>
             </View>
             <View style={pg.allPill}>
-              <Text style={{ color: '#fff', fontWeight: '800', fontSize: 20 }}>{'\u20B9'} {money(list.reduce((t2, pu) => t2 + (pu.total || 0), 0))}</Text>
+              <Text style={{ color: '#fff', fontWeight: '800', fontSize: 20 }}>{'\u20B9'} {money(found.reduce((t2, pu) => t2 + (pu.total || 0), 0))}</Text>
             </View>
           </View>
         )}
@@ -540,58 +580,82 @@ export default function PurchaseScreen() {
         accept={scan === 'ean' ? (v => /^\d{8,13}$/.test(v)) : scan === 'serial' ? (v => v.length >= 4) : (v => /^\d{14,16}$/.test(v))}
         onScan={v => { const k = scan; setScan(null); if (k === 'ean') onEan(v); else setL(k)(v); }} />
   </>);
+  // New item, same look and order as Stock -> Add stock (Yamuna, 2026-12-13): phones: Scan box label, IMEI 1, IMEI 2,
+  // Brand | Model, Color, Memory, RAM, Serial No, prices, Qty. TVs: Serial No, Brand | Inch, Model. Accessories: type
+  // chips, Brand | Item name, Color. The purchase date is the invoice's. Scan = photo of the label, that value only.
   const entryFields = (<>
         <Segmented value={ln.category} options={CATEGORIES} onSelect={switchCat} gap={10} />
+        {isPhone && <Btn title="Scan box label (auto-fill)" kind="ghost" onPress={() => setOcr('all')} style={{ marginBottom: 10 }} />}
         {ln.category === 'accessory' && (
           <View>
             <Text style={s.label}>Accessory type</Text>
             <SubcatChips value={ln.subcategory} onSelect={x => { setL('subcategory')(x); applyType('accessory', x); }} />
           </View>
         )}
-        {/* phones: IMEI 1 first; TVs: serial no (optional); accessories: no EAN / serial box.
-            Scan = photo of the label, that value only (same as Stock) */}
-        {isPhone && <Btn title="Scan box label (auto-fill IMEI, model, RAM, storage)" kind="ghost" onPress={() => setOcr('all')} style={{ marginBottom: 8 }} />}
         {isPhone ? (
-          <View style={s.row}>
-            <Field style={{ flex: 1, marginRight: 8 }} label="IMEI 1 (Batch on invoice)" value={ln.imei} onChangeText={setL('imei')} keyboardType="number-pad" />
-            <Btn title="Scan" kind="ghost" onPress={() => setOcr('imei')} style={{ marginTop: 8 }} />
-          </View>
+          <>
+            <View style={s.row}>
+              <Field style={{ flex: 1, marginRight: 8 }} label="IMEI 1 (Batch on invoice)" value={ln.imei} onChangeText={setL('imei')} keyboardType="number-pad" />
+              <Btn title="Scan" kind="ghost" onPress={() => setOcr('imei')} style={{ marginTop: 8 }} />
+            </View>
+            <View style={s.row}>
+              <Field style={{ flex: 1, marginRight: 8 }} label="IMEI 2 (dual SIM)" value={ln.imei2} onChangeText={setL('imei2')} keyboardType="number-pad" />
+              <Btn title="Scan" kind="ghost" onPress={() => setOcr('imei2')} style={{ marginTop: 8 }} />
+            </View>
+          </>
         ) : isTv ? (
           <View style={s.row}>
-            <Field style={{ flex: 1, marginRight: 8 }} label="Serial no (optional)" value={ln.serial} onChangeText={setL('serial')} autoCapitalize="characters" />
+            <Field style={{ flex: 1, marginRight: 8 }} label="Serial No (optional)" value={ln.serial} onChangeText={setL('serial')} autoCapitalize="characters" />
             <Btn title="Scan" kind="ghost" onPress={() => setOcr('serial')} style={{ marginTop: 8 }} />
           </View>
         ) : null}
-        <Field label={isUnit(ln.category) ? 'Model name' : 'Item name'} value={ln.name} onChangeText={setL('name')} />
-        <View style={s.row}>
-          <Field style={{ flex: 1, marginRight: 8 }} label="Brand" value={ln.brand} onChangeText={setL('brand')} />
-          <Field style={{ flex: 1 }} label="Colour" value={ln.color} onChangeText={setL('color')} />
-        </View>
-        {!!ln.brand.trim() && <Text style={[s.mute, { marginBottom: 8 }]}>Manufacturer: {mfr || 'not in the Brand list'}</Text>}
+        {isTv ? (
+          <>
+            <View style={s.row}>
+              <Field style={{ flex: 1, marginRight: 8 }} label="Brand" value={ln.brand} onChangeText={setL('brand')} />
+              <Field style={{ flex: 1 }} label="Inch" value={ln.inch} onChangeText={v => setL('inch')(v.replace(/[^\d.]/g, ''))} keyboardType="number-pad" />
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
+              {INCH_OPTIONS.map(x => <Chip key={x} title={`${x} Inch`} on={ln.inch === x} onPress={() => setL('inch')(x)} />)}
+            </ScrollView>
+            <Field label="Model" value={ln.name} onChangeText={setL('name')} />
+          </>
+        ) : (
+          <>
+            <View style={s.row}>
+              <Field style={{ flex: 1, marginRight: 8 }} label="Brand" value={ln.brand} onChangeText={setL('brand')} />
+              <Field style={{ flex: 1 }} label={isUnit(ln.category) ? 'Model' : 'Item name'} value={ln.name} onChangeText={setL('name')} />
+            </View>
+            <View style={s.row}>
+              <Field style={{ flex: 1, marginRight: 8 }} label="Color" value={ln.color} onChangeText={setL('color')} />
+              <View style={{ flex: 1 }} />
+            </View>
+          </>
+        )}
         {isPhone && (
           <View>
             <Field label="Memory (storage)" value={ln.storage} onChangeText={setL('storage')} placeholder="e.g. 128 GB" style={{ marginBottom: 6 }} />
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
               {STORAGE_OPTIONS.map(r => <Chip key={r} title={r} on={ln.storage === r} onPress={() => setL('storage')(ln.storage === r ? '' : r)} />)}
             </ScrollView>
-            <Field label="RAM" value={ln.ram} onChangeText={setL('ram')} placeholder="e.g. 6 GB" style={{ marginBottom: 6 }} />
+            <Field label="RAM" value={ln.ram} onChangeText={setL('ram')} placeholder="e.g. 8 GB" style={{ marginBottom: 6 }} />
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
               {RAM_OPTIONS.map(r => <Chip key={r} title={r} on={ln.ram === r} onPress={() => setL('ram')(ln.ram === r ? '' : r)} />)}
             </ScrollView>
             <View style={s.row}>
-              <Field style={{ flex: 1, marginRight: 8 }} label="IMEI 2 (dual SIM)" value={ln.imei2} onChangeText={setL('imei2')} keyboardType="number-pad" />
-              <Btn title="Scan" kind="ghost" onPress={() => setOcr('imei2')} style={{ marginTop: 8 }} />
+              <Field style={{ flex: 1, marginRight: 8 }} label="Serial No" value={ln.serial} onChangeText={setL('serial')} autoCapitalize="characters" />
+              <Btn title="Scan" kind="ghost" onPress={() => setOcr('serial')} style={{ marginTop: 8 }} />
             </View>
           </View>
         )}
         {/* no HSN / GST % box: both come from the item type and are still saved */}
+        <View style={s.row}>
+          <Field style={{ flex: 1, marginRight: 8 }} label="Purchase Price" value={ln.rate} onChangeText={setLRate} keyboardType="decimal-pad" />
+          <Field style={{ flex: 1 }} label="Selling Price (with GST)" value={ln.price} onChangeText={setLPrice} keyboardType="decimal-pad" />
+        </View>
         {oneEach
           ? <Field label={isTv ? 'Qty (1 per serial no)' : 'Qty'} value="1" editable={false} />
           : <Field label="Qty" value={ln.qty} onChangeText={v => setL('qty')(v.replace(/\D/g, ''))} keyboardType="number-pad" />}
-        <View style={s.row}>
-          <Field style={{ flex: 1, marginRight: 8 }} label="Purchase price (incl. tax)" value={ln.rate} onChangeText={setLRate} keyboardType="decimal-pad" />
-          <Field style={{ flex: 1 }} label="Selling price" value={ln.price} onChangeText={setLPrice} keyboardType="decimal-pad" />
-        </View>
   </>);
 
   // ---- "Add items by hand": its own page. The items added are listed at the top; Back returns to the invoice,
@@ -677,7 +741,7 @@ export default function PurchaseScreen() {
       <GSection title="Invoice Information" onEdit={viewing ? null : () => setEditInv(x => !x)} editing={editInv}>
         {editInv ? (
           <View style={{ padding: 12 }}>
-            <DateTimeField label="Purchase date and time (main date)" value={pdate} onChange={setPdate} />
+            <DateTimeField dateOnly label="Purchase date (main date)" value={pdate} onChange={setPdate} />
             <Field label="Supplier invoice number (random number filled in; type the real one if you have it)" value={h.invoiceNo} onChangeText={setHead('invoiceNo')} autoCapitalize="characters" />
             <Field label="Invoice total from the supplier invoice (to check)" value={h.total} onChangeText={v => setHead('total')(cleanAmount(v))} keyboardType="decimal-pad" />
           </View>
@@ -831,6 +895,7 @@ function ItemRow({ rs, onPress, onDelete }) {
 }
 
 const pg = StyleSheet.create({
+  search: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderWidth: 1, borderColor: C.btn, borderRadius: 8, paddingLeft: 12, marginBottom: 10 },
   entryTop: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, borderRadius: 10, paddingVertical: 6, paddingLeft: 12, paddingRight: 6, marginBottom: 10 },
   entryTitle: { flex: 1, fontSize: 16, fontWeight: '800', color: G.ink },
   entryX: { color: C.btn, fontSize: 22, fontWeight: '800' },

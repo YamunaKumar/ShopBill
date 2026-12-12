@@ -1,11 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { allShops } from '../db';
 import { fmtInput, parseInput } from '../dt';
 import { GSection, Tile, G } from '../InvoiceUI';
-import { Btn, Chip, DateTimeField, Dropdown, Segmented, s, C } from '../ui';
-import { PERIODS, REPORTS, buildReport, cellText, periodRange, reportCsv, reportHtml } from '../reports';
+import { Btn, Chip, DateTimeField, Dropdown, Segmented, s, C, SearchBox } from '../ui';
+import { PERIODS, REPORTS, buildReport, cellText, periodRange, reportCsv, reportHtml, stockCells, stockSections } from '../reports';
 import { printReport, saveCsv } from '../reportExport';
 import PieChart, { pieParts } from '../PieChart';
 import BarChart from '../BarChart';
@@ -132,7 +132,9 @@ export default function ReportsScreen() {
             ) : null;
             return (
               <GSection key={t.title} title={t.title} action={action}>
-                {asTable ? <ReportTable t={t} />
+                {asTable ? (t.sections ? <GroupedStock t={t} /> : drillable(t.chart)
+                  ? <DrillTable chart={t.chart} mode={pieMode[t.title]} onMode={m => setPieMode(v => ({ ...v, [t.title]: m }))} />
+                  : <ReportTable t={t} />)
                   : t.bars ? <BarChart bars={t.bars} fmt={v => `₹ ${money(v)}`} />
                   : <ChartView chart={t.chart} mode={pieMode[t.title]} onMode={m => setPieMode(v => ({ ...v, [t.title]: m }))} />}
               </GSection>
@@ -156,19 +158,26 @@ export default function ReportsScreen() {
 //   'brand':    brand pie -> tap a brand: its models -> tap a model: Colour | Memory pie -> tap a slice: its IMEI list
 //   'variants': model pie -> tap a model: Colour | Memory pie -> tap a slice: its IMEI list
 //   'list':     tap a slice -> its IMEI list
-const STEPS = { brand: ['model', 'variant'], variants: ['variant'], list: [] };
-const BACK = { brand: 'brands', model: 'models' };
+// 2026-12-13: every report pie drills down: category -> brand -> model -> colour / memory -> IMEIs; status (In stock /
+// Sold) -> category -> ...
+const STEPS = { status: ['category', 'brand', 'model', 'variant'], category: ['brand', 'model', 'variant'], brand: ['model', 'variant'], variants: ['variant'], list: [] };
+const BACK = { status: 'In stock / Sold', category: 'categories', brand: 'brands', model: 'models' };
+const FIRST = { status: 'status', category: 'category', brand: 'brand' }; // what the first pie shows (else models)
 const unitsText = n => `${n} ${n === 1 ? 'unit' : 'units'}`;
 const qtyOf = list => list.reduce((n, x) => n + (Number(x.qty) || 0), 0);
-function groupUnits(list, by) {
+// count: the pie counts units (charts in units), else the amount
+function groupUnits(list, by, count) {
   const m = new Map();
+  const keyOf = x => (by === 'model' ? x.name : by === 'memory' ? x.storage : by === 'brand' ? x.brand : by === 'category' ? x.catLabel : x.color);
   for (const x of list) {
-    const k = String((by === 'model' ? x.name : by === 'memory' ? x.storage : x.color) || '').trim() || 'Not set';
+    const k = String(keyOf(x) || '').trim() || (by === 'brand' ? 'No brand' : 'Not set');
     const v = m.get(k) || { units: [], t: 0 };
     v.units.push(x); v.t += (Number(x.price) || 0) * (Number(x.qty) || 0); m.set(k, v);
   }
-  return [...m].map(([label, v]) => ({ label, value: Math.round(v.t * 100) / 100, note: unitsText(qtyOf(v.units)), units: v.units }))
-    .sort((a, b) => b.value - a.value);
+  return [...m].map(([label, v]) => {
+    const q = qtyOf(v.units);
+    return { label, value: count ? q : Math.round(v.t * 100) / 100, note: count ? `₹ ${money(v.t)}` : unitsText(q), units: v.units };
+  }).sort((a, b) => b.value - a.value);
 }
 
 // the stock rows of one slice: model, colour / memory / RAM, IMEI 1 + 2 or serial, units
@@ -197,8 +206,8 @@ function ImeiList({ title, units, onClose }) {
   );
 }
 
-function ChartView({ chart, mode, onMode }) {
-  const fmt = chart.units ? v => `${v} ${v === 1 ? 'unit' : 'units'}` : v => `₹ ${money(v)}`;
+// the drill-down state of one report section, shared by its pie (ChartView) and its table (DrillTable)
+function useDrill(chart, mode) {
   const m = chart.modes ? chart.modes.find(x => x.id === mode) || chart.modes[0] : chart;
   const [path, setPath] = useState([]);    // the slices tapped so far, e.g. ['Vivo', 'Vivo Y39']
   const [by, setBy] = useState('color');   // Colour | Memory switch
@@ -208,25 +217,37 @@ function ChartView({ chart, mode, onMode }) {
   // walk down the tapped path: the parts shown at each level
   let parts = m.drill ? pieParts(m.parts) : m.parts, ok = true;
   for (let i = 0; i < path.length && ok; i++) {
-    const p = parts.find(x => x.label === path[i] && x.units);
+    // the table lists every row (no "Other"), so look in the full list too
+    const p = parts.find(x => x.label === path[i] && x.units) || (i === 0 && m.parts.find(x => x.label === path[i] && x.units));
     if (!p) { ok = false; break; }
-    parts = groupUnits(p.units, steps[i] === 'model' ? 'model' : by);
+    parts = groupUnits(p.units, steps[i] === 'variant' ? by : steps[i], !!chart.units);
   }
   const depth = ok ? path.length : 0;
   if (!ok && path.length) parts = m.drill ? pieParts(m.parts) : m.parts;
-  const step = depth ? steps[depth - 1] : null;      // what this level shows: 'model' | 'variant' | null (the first pie)
-  const canOpen = depth < steps.length;              // tapping a slice opens the next level
+  const step = depth ? steps[depth - 1] : null;      // what this level shows: 'model' | 'variant' | ... | null (the first level)
+  const canOpen = !!m.drill && depth < steps.length; // tapping a slice opens the next level
+  const shown = path.slice(0, depth);
+  const open = l => { setPath([...shown, l]); setBy('color'); setPick(null); };
+  const back = () => { setPath(shown.slice(0, -1)); setPick(null); };
+  const levelNames = [FIRST[m.drill] || 'model', ...steps];
+  const backTo = depth ? BACK[levelNames[depth - 1]] : null;
+  const level = levelNames[depth];                   // the name of what this level lists
+  return { m, parts, depth, steps, step, canOpen, shown, open, back, backTo, level, by, setBy, pick, setPick };
+}
+
+function ChartView({ chart, mode, onMode }) {
+  const fmt = chart.units ? v => `${v} ${v === 1 ? 'unit' : 'units'}` : v => `₹ ${money(v)}`;
+  const { m, parts, depth, steps, step, canOpen, shown, open, back, backTo, by, setBy, pick, setPick } = useDrill(chart, mode);
   const listed = !canOpen && pick && parts.find(p => p.label === pick && p.units);
-  const onPick = !m.drill ? undefined : canOpen ? l => { setPath([...path.slice(0, depth), l]); setBy('color'); setPick(null); } : setPick;
+  const onPick = !m.drill ? undefined : canOpen ? open : setPick;
   const nextStep = steps[depth];
   const hint = !m.drill || listed ? null
+    : nextStep === 'category' ? 'Tap In stock or Sold to see its categories.'
+    : nextStep === 'brand' ? 'Tap a category to see its brands.'
     : nextStep === 'model' ? 'Tap a brand to see its models.'
     : nextStep === 'variant' ? 'Tap a model to see its colours and memory.'
     : step === 'variant' ? `Tap a ${by === 'memory' ? 'memory size' : 'colour'} to see its IMEI numbers.`
     : 'Tap a slice or a name to see its IMEI numbers.';
-  const levelNames = [m.drill === 'brand' ? 'brand' : 'model', ...steps];
-  const backTo = depth ? BACK[levelNames[depth - 1]] : null;
-  const shown = path.slice(0, depth);
   return (
     <View>
       {!!chart.modes && !depth && (
@@ -236,7 +257,7 @@ function ChartView({ chart, mode, onMode }) {
       )}
       {depth > 0 && (
         <>
-          <TouchableOpacity onPress={() => { setPath(shown.slice(0, -1)); setPick(null); }} style={st.backRow} accessibilityRole="button">
+          <TouchableOpacity onPress={back} style={st.backRow} accessibilityRole="button">
             <Text style={st.backT}>‹ Back{backTo ? ` to ${backTo}` : ''}</Text>
           </TouchableOpacity>
           <Text style={st.drillTitle}>{shown.join(' › ')} – {unitsText(parts.reduce((n, p) => n + qtyOf(p.units || []), 0))}</Text>
@@ -247,7 +268,7 @@ function ChartView({ chart, mode, onMode }) {
           )}
         </>
       )}
-      <PieChart parts={parts} centerLabel={depth ? shown[depth - 1] : m.center} fmt={depth ? v => `₹ ${money(v)}` : fmt}
+      <PieChart parts={parts} centerLabel={depth ? shown[depth - 1] : m.center} fmt={depth && !chart.units ? v => `₹ ${money(v)}` : fmt}
         onPick={onPick} picked={canOpen ? null : pick} hover={!canOpen} chevron={canOpen} />
       {hint ? <Text style={st.drillHint}>{hint}</Text> : null}
       {listed ? <ImeiList title={[...shown, listed.label].join(' · ')} units={listed.units} onClose={() => setPick(null)} /> : null}
@@ -260,6 +281,175 @@ function ChartView({ chart, mode, onMode }) {
     </View>
   );
 }
+
+// The table view of a section whose pie drills down (Yamuna, 2026-12-13): the same levels as the pie. Each row = one
+// slice (name, units, amount); tap a row (›) to open its next level; at the last level a row opens its IMEI list.
+// Print and Excel still use the flat table.
+const LEVEL_COL = { status: 'Status', category: 'Category', brand: 'Brand', model: 'Model' };
+function DrillTable({ chart, mode, onMode }) {
+  const { m, parts, depth, step, canOpen, shown, open, back, backTo, level, by, setBy, pick, setPick } = useDrill(chart, mode);
+  const all = depth ? parts : m.parts;                // every row, not the pie's "7 biggest + Other"
+  const amt = p => (p.units ? p.units.reduce((n, x) => n + (Number(x.price) || 0) * (Number(x.qty) || 0), 0) : chart.units ? 0 : p.value);
+  const qty = p => (p.units ? qtyOf(p.units) : chart.units ? p.value : 0);
+  const first = step === 'variant' ? (by === 'memory' ? 'Memory' : 'Colour') : LEVEL_COL[level] || (m.drill === 'list' ? ({ color: 'Colour', memory: 'Memory' }[m.id] || 'Name') : 'Item');
+  const tq = all.reduce((n, p) => n + qty(p), 0), ta = all.reduce((n, p) => n + amt(p), 0);
+  return (
+    <View>
+      {!!chart.modes && !depth && (
+        <View style={[st.modeRow, { margin: 8 }]}>
+          <Dropdown inline value={m.id} options={chart.modes.map(x => ({ id: x.id, label: x.label }))} onSelect={onMode} />
+        </View>
+      )}
+      {depth > 0 && (
+        <View style={{ paddingHorizontal: 8 }}>
+          <TouchableOpacity onPress={back} style={st.backRow} accessibilityRole="button">
+            <Text style={st.backT}>‹ Back{backTo ? ` to ${backTo}` : ''}</Text>
+          </TouchableOpacity>
+          <Text style={st.drillTitle}>{shown.join(' › ')} – {unitsText(tq)}</Text>
+          {step === 'variant' && (
+            <View style={st.drillSeg}>
+              <Segmented value={by} options={[{ id: 'color', label: 'Colour' }, { id: 'memory', label: 'Memory' }]} onSelect={v => { setBy(v); setPick(null); }} />
+            </View>
+          )}
+        </View>
+      )}
+      <View style={[st.tr, st.th]}>
+        <Text style={[st.thT, { flex: 1 }]}>{first}</Text>
+        <Text style={[st.thT, { width: 60, textAlign: 'right' }]}>Qty</Text>
+        <Text style={[st.thT, { width: 120, textAlign: 'right' }]}>Amount</Text>
+        <View style={{ width: 22 }} />
+      </View>
+      {all.length ? all.map((p, k) => {
+        const isPick = !canOpen && pick === p.label;
+        return (
+          <View key={p.label}>
+            <TouchableOpacity accessibilityRole="button" disabled={!m.drill || !p.units}
+              onPress={() => (canOpen ? open(p.label) : setPick(isPick ? null : p.label))}
+              style={[st.tr, { alignItems: 'center' }, k % 2 ? st.alt : null, isPick && { backgroundColor: '#E2F1EB' }]}>
+              <Text style={[st.td, { flex: 1 }]} numberOfLines={2}>{p.label}</Text>
+              <Text style={[st.td, { width: 60, textAlign: 'right' }]}>{qty(p)}</Text>
+              <Text style={[st.td, { width: 120, textAlign: 'right' }]}>₹ {money(amt(p))}</Text>
+              <Text style={{ width: 22, textAlign: 'center', color: '#0E5A3C', fontSize: 20, fontWeight: '700' }}>{m.drill && p.units ? (canOpen ? '›' : isPick ? '▾' : '▸') : ''}</Text>
+            </TouchableOpacity>
+            {isPick && <ImeiList title={[...shown, p.label].join(' · ')} units={p.units} onClose={() => setPick(null)} />}
+          </View>
+        );
+      }) : <Text style={[s.mute, { padding: 10 }]}>Nothing in this period.</Text>}
+      <View style={[st.tr, st.total]}>
+        <Text style={[st.td, { flex: 1, fontWeight: '800', color: G.green }]}>Total</Text>
+        <Text style={[st.td, { width: 60, textAlign: 'right', fontWeight: '800', color: G.green }]}>{tq}</Text>
+        <Text style={[st.td, { width: 120, textAlign: 'right', fontWeight: '800', color: G.green }]}>₹ {money(ta)}</Text>
+        <View style={{ width: 22 }} />
+      </View>
+    </View>
+  );
+}
+// "Items in stock" (Yamuna, 2026-12-13): one collapsible section per category (Phones, TVs, Accessories), each with
+// its own columns. Inside: Brand (light green, qty + stock value) -> Model (light grey, no brand repeated) -> each stock
+// record (white). Search above (no sort: biggest stock value first). Value = selling price x qty.
+// Print and Excel use the same sections (reports.js).
+const COL_W = { 'Brand / Model': 150, Qty: 46, 'Stock value': 112, Colour: 100, Memory: 90, RAM: 70, 'IMEI 1': 150, 'IMEI 2 / Serial No': 160,
+  Inch: 80, 'Serial No': 150, Type: 120 };
+// main columns: Brand / Model | Qty | Stock value (fit the screen). Under an open model, its stock records in a small
+// table of their own with the section's detail columns (+ Qty, Stock value), which scrolls sideways (Yamuna, 2026-12-13)
+function StockSection({ sec }) {
+  // everything starts closed (Yamuna, 2026-12-13): only the category row shows; tap it for its brands, a brand for its
+  // models, a model for its stock records
+  const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState({}); // open brand / model rows ('b:Vivo', 'm:Vivo|Vivo Y39')
+  const flip = k => setOpened(o => ({ ...o, [k]: !o[k] }));
+  const detail = [...sec.cols.slice(3), { label: 'Qty', num: 1 }, { label: 'Stock value', num: 2 }];
+  const dw = c => COL_W[c.label] || 100;
+  const main = (label, qn, v, textStyle) => [
+    <Text key="l" numberOfLines={2} style={[st.td, { flex: 1 }, textStyle]}>{label}</Text>,
+    <Text key="q" style={[st.td, { width: 54, textAlign: 'right' }, textStyle]}>{qn}</Text>,
+    <Text key="v" style={[st.td, { width: 124, textAlign: 'right' }, textStyle]}>₹ {money(v)}</Text>,
+  ];
+  // a brand / model row: tap to close or open what is under it (▾ open, ▸ closed)
+  const groupRow = (key, label, qn, v, rowStyle, textStyle) => (
+    <TouchableOpacity onPress={() => flip(key)} accessibilityRole="button" accessibilityLabel={`${opened[key] ? 'Close' : 'Open'} ${label}`}
+      style={[st.tr, { alignItems: 'center' }, rowStyle]}>
+      {main(`${opened[key] ? '▾' : '▸'}  ${label}`, qn, v, textStyle)}
+    </TouchableOpacity>
+  );
+  const items = list => (
+    <ScrollView horizontal showsHorizontalScrollIndicator style={st.detailBox}>
+      <View>
+        <View style={[st.tr, st.detailHead]}>
+          {detail.map(c => <Text key={c.label} style={[st.thT, { width: dw(c), textAlign: c.num ? 'right' : 'left' }]}>{c.label}</Text>)}
+        </View>
+        {list.map((x, k) => {
+          const vals = [...stockCells(x), String(Number(x.qty) || 0), `₹ ${money((Number(x.price) || 0) * (Number(x.qty) || 0))}`];
+          return (
+            <View key={k} style={[st.tr, st.gItem]}>
+              {detail.map((c, i) => (
+                <Text key={c.label} numberOfLines={2} style={[st.td, { width: dw(c), textAlign: c.num ? 'right' : 'left' }, /IMEI|Serial/.test(c.label) && vals[i] ? st.gCode : null]}>
+                  {vals[i] || '-'}
+                </Text>
+              ))}
+            </View>
+          );
+        })}
+      </View>
+    </ScrollView>
+  );
+  return (
+    <View style={st.secBox}>
+      <TouchableOpacity onPress={() => setOpen(o => !o)} style={st.secHead} accessibilityRole="button" accessibilityLabel={`${open ? 'Close' : 'Open'} ${sec.label}`}>
+        <Text style={st.secArrow}>{open ? '▾' : '▸'}</Text>
+        <Text style={st.secTitle}>{sec.label}</Text>
+        <Text style={st.secSum}>{sec.q} {sec.q === 1 ? 'unit' : 'units'} · ₹ {money(sec.v)}</Text>
+      </TouchableOpacity>
+      {open && (
+        <View>
+          <View style={[st.tr, st.th]}>
+            <Text style={[st.thT, { flex: 1 }]}>Brand / Model</Text>
+            <Text style={[st.thT, { width: 54, textAlign: 'right' }]}>Qty</Text>
+            <Text style={[st.thT, { width: 124, textAlign: 'right' }]}>Stock value</Text>
+          </View>
+          {sec.groups.map(g => (
+            <View key={g.brand}>
+              {groupRow(`b:${g.brand}`, g.brand, g.q, g.v, st.gBrand, st.gBold)}
+              {opened[`b:${g.brand}`] && g.models.map(m => (
+                <View key={m.model}>
+                  {groupRow(`m:${g.brand}|${m.model}`, m.model, m.q, m.v, st.gModel, st.gModelT)}
+                  {opened[`m:${g.brand}|${m.model}`] && items(m.items)}
+                </View>
+              ))}
+            </View>
+          ))}
+          <View style={[st.tr, st.total]}>{main(`${sec.label} total`, sec.q, sec.v, st.gTotal)}</View>
+        </View>
+      )}
+    </View>
+  );
+}
+function GroupedStock({ t }) {
+  const [q, setQ] = useState('');
+  const sections = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    const items = t.sections.flatMap(sec => sec.groups.flatMap(g => g.models.flatMap(m => m.items))).filter(x =>
+      !needle || [x.brand, x.name, x.subcategory, ...stockCells(x)].some(v => String(v || '').toLowerCase().includes(needle)));
+    return stockSections(items); // brands and models: biggest stock value first (no sort combo, Yamuna 2026-12-13)
+  }, [t.sections, q]);
+  const tq = sections.reduce((n, x) => n + x.q, 0), tv = sections.reduce((n, x) => n + x.v, 0);
+  return (
+    <View>
+      <View style={{ padding: 8 }}>
+        <SearchBox value={q} onChangeText={setQ} autoCapitalize="none" placeholder="Search brand, model, colour, memory, IMEI or serial" />
+      </View>
+      {sections.length ? sections.map(sec => <StockSection key={sec.id} sec={sec} />)
+        : <Text style={[s.mute, { padding: 10 }]}>{t.sections.length ? 'No stock matches.' : 'Nothing in stock.'}</Text>}
+      <View style={[st.tr, st.total, { marginHorizontal: 8, marginBottom: 8, borderRadius: 8 }]}>
+        <Text style={[st.td, { flex: 1 }, st.gTotal]}>Grand total</Text>
+        <Text style={[st.td, { width: 60, textAlign: 'right' }, st.gTotal]}>{tq}</Text>
+        <Text style={[st.td, { width: 130, textAlign: 'right' }, st.gTotal]}>₹ {money(tv)}</Text>
+      </View>
+    </View>
+  );
+}
+
+const drillable = chart => !!chart && (chart.drill || (chart.modes && chart.modes.some(x => x.drill)));
 
 // one table: scrolls sideways on a small screen; amounts right-aligned; the total row in green
 function ReportTable({ t }) {
@@ -289,6 +479,20 @@ function ReportTable({ t }) {
 }
 
 const st = StyleSheet.create({
+  secBox: { marginHorizontal: 8, marginBottom: 10, borderWidth: 1, borderColor: G.line, borderRadius: 8, overflow: 'hidden', backgroundColor: '#fff' },
+  secHead: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#E2F1EB', paddingHorizontal: 10, paddingVertical: 10 },
+  secArrow: { width: 20, color: '#0E5A3C', fontSize: 15, fontWeight: '700' },
+  secTitle: { flex: 1, color: '#14213D', fontSize: 16, fontWeight: '800' },
+  secSum: { color: '#1B7A3E', fontWeight: '700' },
+  gBrand: { backgroundColor: '#DDF3E2', alignItems: 'center' },          // brand rows: light green
+  gModel: { backgroundColor: '#F1F3F2', alignItems: 'center' },          // model rows: light grey
+  gItem: { backgroundColor: '#fff', alignItems: 'center' },
+  detailBox: { backgroundColor: '#fff', marginLeft: 26, borderLeftWidth: 2, borderColor: '#DDF3E2' },  // the stock records of a model
+  detailHead: { backgroundColor: '#FAFBFA' },              // stock records: white
+  gBold: { fontWeight: '800', color: G.ink },
+  gModelT: { fontWeight: '700', color: G.ink, paddingLeft: 18 },
+  gCode: { fontVariant: ['tabular-nums'], color: G.ink },
+  gTotal: { fontWeight: '800', color: G.green },
   head: { backgroundColor: G.head, borderRadius: 10, padding: 12, marginBottom: 10 },
   title: { fontSize: 18, fontWeight: '800', color: G.ink },
   sub: { color: G.mute, marginTop: 2 },

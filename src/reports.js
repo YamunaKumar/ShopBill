@@ -31,6 +31,12 @@ const dayKey = iso => { const d = new Date(iso); return `${d.getFullYear()}-${p2
 const dayShow = k => `${k.slice(8, 10)}-${k.slice(5, 7)}-${k.slice(0, 4)}`;
 const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const catName = c => (!c || c === 'phone' ? 'Phones' : c === 'tv' ? 'TVs' : c === 'accessory' ? 'Accessories' : c);
+// pie drill-down rows ("units", Yamuna 2026-12-13: every report pie drills down like Items in stock):
+// stock rows as they are (price = selling price, else purchase price); a sold bill line as one row whose price is
+// what the buyer paid per unit (with GST, after the bill discount). catLabel: the category's name.
+const stockUnit = x => ({ ...x, price: Number(x.price) || Number(x.cost) || 0, catLabel: catName(x.category) });
+const soldUnit = l => ({ name: l.name, brand: l.brand, category: l.category, catLabel: catName(l.category), color: l.color, storage: l.storage,
+  ram: l.ram, imei: l.imei, imei2: l.imei2, serial: l.serial, qty: l.qty || 0, price: l.qty ? l.net / l.qty : 0 });
 
 // The period as [from, to) ISO times (local days). custom: { from, to } ISO from the date boxes.
 export function periodRange(id, custom) {
@@ -58,8 +64,8 @@ async function soldLines(d, r, shop) {
   const sh = shop === 'all' ? '' : ' AND i.shop_id=?';
   const args = shop === 'all' ? [r.from, r.to] : [r.from, r.to, shop];
   const rows = await d.getAllAsync(
-    `SELECT l.name, l.qty, l.price, l.gst_rate, i.id AS bill, i.date, i.gross, i.discount, i.inter_state,
-        s.cost, s.gst_rate AS cost_gst, s.category, s.brand, s.subcategory
+    `SELECT l.name, l.qty, l.price, l.gst_rate, l.imei, l.imei2, l.serial, i.id AS bill, i.date, i.gross, i.discount, i.inter_state,
+        s.cost, s.gst_rate AS cost_gst, s.category, s.brand, s.subcategory, s.color, s.storage, s.ram
        FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id LEFT JOIN inventory s ON s.id = l.inventory_id
       WHERE i.date >= ? AND i.date < ?${sh}`, args);
   return rows.map(x => {
@@ -158,10 +164,11 @@ async function itemsReport(d, r, shop) {
   const ls = await soldLines(d, r, shop);
   const items = new Map();
   for (const l of ls) {
-    const x = items.get(l.name) || { q: 0, t: 0, kind: [l.brand, l.category === 'accessory' ? l.subcategory : catName(l.category)].filter(Boolean).join(' · ') };
-    x.q += l.qty || 0; x.t += l.net; items.set(l.name, x);
+    const x = items.get(l.name) || { q: 0, t: 0, units: [], kind: [l.brand, l.category === 'accessory' ? l.subcategory : catName(l.category)].filter(Boolean).join(' · ') };
+    x.q += l.qty || 0; x.t += l.net; x.units.push(soldUnit(l)); items.set(l.name, x);
   }
-  const rows = [...items].sort((a, b) => b[1].t - a[1].t).map(([k, v]) => [k, v.kind, v.q, v.t]);
+  const sortedItems = [...items].sort((a, b) => b[1].t - a[1].t);
+  const rows = sortedItems.map(([k, v]) => [k, v.kind, v.q, v.t]);
   const units = rows.reduce((n, x) => n + x[2], 0), total = rows.reduce((n, x) => n + x[3], 0);
   return {
     title: 'Item-wise sales',
@@ -174,7 +181,8 @@ async function itemsReport(d, r, shop) {
     tables: [{ title: 'Items sold', cols: [{ label: 'Item' }, { label: 'Brand / type' }, { label: 'Qty', num: 1 }, { label: 'Amount', num: 2 }],
       rows, total: ['Total', '', units, total],
       // pie: amount per item (the 7 biggest + "Other"); the icon switches to the table
-      chart: { center: 'Sales', parts: rows.map(x => ({ label: x[0], value: x[3], note: `${x[2]} ${x[2] === 1 ? 'unit' : 'units'}` })) } }],
+      // drill-down: tap an item -> its colours / memory -> tap one -> the IMEI numbers sold
+      chart: { center: 'Sales', drill: 'variants', parts: sortedItems.map(([k, v]) => ({ label: k, value: v.t, note: `${v.q} ${v.q === 1 ? 'unit' : 'units'}`, units: v.units })) } }],
     notes: [],
   };
 }
@@ -188,9 +196,9 @@ async function stockReport(d, shop) {
     const q = x.qty || 0, b = (x.cost || 0) * q, s = (x.price || x.cost || 0) * q;
     units += q; buy += b; sell += s;
     const c = catName(x.category);
-    const a = cats.get(c) || { u: 0, b: 0, s: 0 }; a.u += q; a.b += b; a.s += s; cats.set(c, a);
+    const a = cats.get(c) || { u: 0, b: 0, s: 0, units: [] }; a.u += q; a.b += b; a.s += s; a.units.push(stockUnit(x)); cats.set(c, a);
     const bn = String(x.brand || '').trim() || 'No brand';
-    const e = brands.get(bn) || { u: 0, b: 0, s: 0, units: [] }; e.u += q; e.b += b; e.s += s; e.units.push(x); brands.set(bn, e);
+    const e = brands.get(bn) || { u: 0, b: 0, s: 0, units: [] }; e.u += q; e.b += b; e.s += s; e.units.push(stockUnit(x)); brands.set(bn, e);
   }
   const brandRows = [...brands].sort((p, q) => q[1].s - p[1].s);
   return {
@@ -206,7 +214,9 @@ async function stockReport(d, shop) {
       { title: 'By category', cols: [{ label: 'Category' }, { label: 'Units', num: 1 }, { label: 'Purchase value', num: 2 }, { label: 'Selling value', num: 2 }],
         rows: [...cats].map(([k, v]) => [k, v.u, v.b, v.s]), total: ['Total', units, buy, sell],
         // pie chart of the selling value (shown first; the chart icon switches to the table)
-        chart: { center: 'Selling value', parts: [...cats].map(([k, v]) => ({ label: k, value: v.s, note: `${v.u} ${v.u === 1 ? 'unit' : 'units'}` })) } },
+        // drill-down (2026-12-13): category -> brand -> model -> colour / memory -> IMEI numbers
+        chart: { center: 'Selling value', amount: sell, amountLabel: 'Total selling value', drill: 'category',
+          parts: [...cats].map(([k, v]) => ({ label: k, value: v.s, note: `${v.u} ${v.u === 1 ? 'unit' : 'units'}`, units: v.units })) } },
       // By brand (Yamuna, 2026-12-12, moved here from Stocks Availability): stock in hand per brand, pie of the selling value
       { title: 'By brand', cols: [{ label: 'Brand' }, { label: 'Units', num: 1 }, { label: 'Purchase value', num: 2 }, { label: 'Selling value', num: 2 }],
         rows: brandRows.map(([k, v]) => [k, v.u, v.b, v.s]), total: ['Total', units, buy, sell],
@@ -270,13 +280,13 @@ async function gstReport(d, r, shop) {
 // Items in stock: units in stock now and units sold in the period, as a pie and by category
 async function inStockReport(d, r, shop) {
   const sh = shop === 'all' ? '' : ' AND shop_id=?';
-  const stock = await d.getAllAsync(`SELECT category, COALESCE(SUM(qty), 0) n, COALESCE(SUM(price * qty), 0) v FROM inventory WHERE status='in_stock' AND qty > 0${sh} GROUP BY category`, shop === 'all' ? [] : [shop]);
-  const sold = await d.getAllAsync(
-    `SELECT s.category, COALESCE(SUM(l.qty), 0) n, COALESCE(SUM(l.price * l.qty), 0) v FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id LEFT JOIN inventory s ON s.id = l.inventory_id
-      WHERE i.date >= ? AND i.date < ?${shop === 'all' ? '' : ' AND i.shop_id=?'} GROUP BY s.category`, shop === 'all' ? [r.from, r.to] : [r.from, r.to, shop]);
+  // row level (2026-12-13), so each slice can drill down to brand -> model -> colour / memory -> IMEI numbers
+  const stock = await d.getAllAsync(`SELECT name, category, brand, subcategory, color, storage, ram, imei, imei2, serial, qty, cost, price FROM inventory WHERE status='in_stock' AND qty > 0${sh}`, shop === 'all' ? [] : [shop]);
+  const sold = await soldLines(d, r, shop);
   const cats = new Map();
-  for (const x of stock) { const c = catName(x.category); const v = cats.get(c) || { st: 0, so: 0, stv: 0, sov: 0 }; v.st += x.n; v.stv += x.v; cats.set(c, v); }
-  for (const x of sold) { const c = catName(x.category); const v = cats.get(c) || { st: 0, so: 0, stv: 0, sov: 0 }; v.so += x.n; v.sov += x.v; cats.set(c, v); }
+  const cat = c => cats.get(c) || { st: 0, so: 0, stv: 0, sov: 0, stU: [], soU: [] };
+  for (const x of stock) { const c = catName(x.category); const v = cat(c); v.st += x.qty || 0; v.stv += (x.price || 0) * (x.qty || 0); v.stU.push(stockUnit(x)); cats.set(c, v); }
+  for (const l of sold) { const c = catName(l.category); const v = cat(c); v.so += l.qty || 0; v.sov += (l.price || 0) * (l.qty || 0); v.soU.push(soldUnit(l)); cats.set(c, v); }
   const st = [...cats.values()].reduce((n, v) => n + v.st, 0), so = [...cats.values()].reduce((n, v) => n + v.so, 0);
   const sum = k => r2([...cats.values()].reduce((n, v) => n + v[k], 0));
   const stv = sum('stv'), sov = sum('sov');
@@ -295,21 +305,77 @@ async function inStockReport(d, r, shop) {
         rows: catRows.map(([k, v]) => [k, v.st, v.so]), total: ['Total', st, so],
         // pie of the categories; the combo above it chooses In stock, Sold or All. Each category keeps its colour in all three.
         // amount = the total amount under the pie (stock at selling price, sold at bill price incl. GST); 
+        // drill-down (2026-12-13): In stock vs Sold: In stock / Sold -> category -> brand -> model -> colour / memory -> IMEIs;
+        // the by-category pies start at category. Deeper levels count units too.
         chart: { units: true, modes: [
-          { id: 'both', label: 'In stock vs Sold', center: 'Items', amount: r2(stv + sov), amountLabel: 'Total amount', parts: [
-            { label: 'In stock', value: st, color: '#257de0', note: 'now' },
-            { label: 'Sold', value: so, color: '#f47230', note: 'in this period' },
+          { id: 'both', label: 'In stock vs Sold', center: 'Items', amount: r2(stv + sov), amountLabel: 'Total amount', drill: 'status', parts: [
+            { label: 'In stock', value: st, color: '#257de0', note: 'now', units: catRows.flatMap(([, v]) => v.stU) },
+            { label: 'Sold', value: so, color: '#f47230', note: 'in this period', units: catRows.flatMap(([, v]) => v.soU) },
           ] },
-          { id: 'stock', label: 'In stock by category', center: 'In stock', amount: stv, amountLabel: 'Total stock value',
-            parts: catRows.map(([k, v], i) => ({ label: k, value: v.st, color: PIE_COLORS[i % 8] })) },
-          { id: 'sold', label: 'Sold by category', center: 'Sold', amount: sov, amountLabel: 'Total sold amount',
-            parts: catRows.map(([k, v], i) => ({ label: k, value: v.so, color: PIE_COLORS[i % 8] })) },
-          { id: 'all', label: 'All by category', center: 'All items', amount: r2(stv + sov), amountLabel: 'Total amount',
-            parts: catRows.map(([k, v], i) => ({ label: k, value: v.st + v.so, color: PIE_COLORS[i % 8] })) },
+          { id: 'stock', label: 'In stock by category', center: 'In stock', amount: stv, amountLabel: 'Total stock value', drill: 'category',
+            parts: catRows.map(([k, v], i) => ({ label: k, value: v.st, color: PIE_COLORS[i % 8], units: v.stU })) },
+          { id: 'sold', label: 'Sold by category', center: 'Sold', amount: sov, amountLabel: 'Total sold amount', drill: 'category',
+            parts: catRows.map(([k, v], i) => ({ label: k, value: v.so, color: PIE_COLORS[i % 8], units: v.soU })) },
+          { id: 'all', label: 'All by category', center: 'All items', amount: r2(stv + sov), amountLabel: 'Total amount', drill: 'category',
+            parts: catRows.map(([k, v], i) => ({ label: k, value: v.st + v.so, color: PIE_COLORS[i % 8], units: [...v.stU, ...v.soU] })) },
         ] } },
     ],
     notes: ['In stock = units in hand now (amount at selling price). Sold = units on bills in the chosen period (amount at bill price incl. GST).'],
   };
+}
+
+// ---- Items in stock, grouped: Brand -> Model -> stock records ----
+// One section per category (Yamuna, 2026-12-13), each with its own columns. Qty and Stock value right after
+// Brand / Model, so the totals show on a phone without scrolling sideways.
+const SUM_COLS = [{ label: 'Brand / Model' }, { label: 'Qty', num: 1 }, { label: 'Stock value', num: 2 }];
+export const STOCK_SECTIONS = [
+  { id: 'phone', label: 'Phones', cols: [...SUM_COLS, { label: 'Colour' }, { label: 'Memory' }, { label: 'RAM' }, { label: 'IMEI 1' }, { label: 'IMEI 2 / Serial No' }],
+    cells: x => [x.color, x.storage, x.ram, x.imei, x.imei2 || x.serial] },
+  { id: 'tv', label: 'TVs', cols: [...SUM_COLS, { label: 'Inch' }, { label: 'Serial No' }],
+    cells: x => [x.inch ? `${x.inch} Inch` : '', x.serial] },
+  { id: 'accessory', label: 'Accessories', cols: [...SUM_COLS, { label: 'Type' }, { label: 'Colour' }],
+    cells: x => [x.subcategory, x.color] },
+];
+const sectionOf = x => (x.category === 'tv' ? 'tv' : x.category === 'accessory' ? 'accessory' : 'phone');
+// the detail cells of one stock record, for its section
+export const stockCells = x => STOCK_SECTIONS.find(s => s.id === sectionOf(x)).cells(x).map(v => String(v || ''));
+const itemVal = x => (Number(x.price) || 0) * (Number(x.qty) || 0);
+// stock rows -> [{ brand, q, v, models: [{ model, q, v, items }] }], biggest value first
+export function stockGroups(list) {
+  const bm = new Map();
+  for (const x of list) {
+    const b = String(x.brand || '').trim() || 'No brand', m = String(x.name || '').trim() || '-';
+    if (!bm.has(b)) bm.set(b, new Map());
+    const mm = bm.get(b);
+    mm.set(m, [...(mm.get(m) || []), x]);
+  }
+  const sum = (xs, f) => xs.reduce((n, x) => n + f(x), 0);
+  return [...bm].map(([brand, mm]) => {
+    const models = [...mm].map(([model, items]) => ({ model, items: [...items].sort((a, b) => stockCells(a).join('|').localeCompare(stockCells(b).join('|'))),
+      q: sum(items, x => Number(x.qty) || 0), v: r2(sum(items, itemVal)) })).sort((a, b) => b.v - a.v);
+    return { brand, models, q: sum(models, x => x.q), v: r2(sum(models, x => x.v)) };
+  }).sort((a, b) => b.v - a.v);
+}
+// the groups as table rows for print / Excel; levels[i] = 'brand' | 'model' | 'item' for rows[i]
+// stock rows -> one section per category present: { id, label, cols, groups, rows, levels, total }
+export function stockSections(list) {
+  return STOCK_SECTIONS.map(sec => {
+    const groups = stockGroups(list.filter(x => sectionOf(x) === sec.id));
+    const q = groups.reduce((n, g) => n + g.q, 0), v = r2(groups.reduce((n, g) => n + g.v, 0));
+    return { id: sec.id, label: sec.label, cols: sec.cols, groups, q, v, ...groupRowsOf(groups, sec.cols.length - 3),
+      total: [`${sec.label} total`, q, v, ...Array(sec.cols.length - 3).fill('')] };
+  }).filter(s => s.groups.length);
+}
+export function groupRowsOf(groups, extra = 5) {
+  const rows = [], levels = [];
+  for (const g of groups) {
+    rows.push([g.brand, g.q, g.v, ...Array(extra).fill('')]); levels.push('brand');
+    for (const m of g.models) {
+      rows.push([m.model, m.q, m.v, ...Array(extra).fill('')]); levels.push('model');
+      for (const x of m.items) { rows.push(['', Number(x.qty) || 0, r2(itemVal(x)), ...stockCells(x)]); levels.push('item'); }
+    }
+  }
+  return { rows, levels };
 }
 
 // Stocks Availability (Yamuna, 2026-12-11): Items in stock (pie In stock vs Sold, by category) and, below it,
@@ -318,7 +384,7 @@ async function availabilityReport(d, r, shop) {
   const a = await inStockReport(d, r, shop), b = await itemsReport(d, r, shop);
   const top = b.cards.find(c => c.label === 'Top seller');
   // Items in stock (Yamuna, 2026-12-11): each item in hand now, with its units and value at selling price
-  const inv = await d.getAllAsync(`SELECT name, brand, category, subcategory, color, storage, ram, imei, imei2, serial, qty, price FROM inventory WHERE status='in_stock' AND qty > 0${shop === 'all' ? '' : ' AND shop_id=?'}`,
+  const inv = await d.getAllAsync(`SELECT name, brand, category, subcategory, color, storage, ram, inch, imei, imei2, serial, qty, price FROM inventory WHERE status='in_stock' AND qty > 0${shop === 'all' ? '' : ' AND shop_id=?'}`,
     shop === 'all' ? [] : [shop]);
   const items = new Map();
   for (const x of inv) {
@@ -342,8 +408,12 @@ async function availabilityReport(d, r, shop) {
   };
   const phones = inv.filter(x => !x.category || x.category === 'phone'); // memory (storage) is a phone field
   const stockValue = r2(rows.reduce((n, x) => n + x[3], 0));
-  const stockTable = { title: 'Items in stock', cols: [{ label: 'Item' }, { label: 'Brand / type' }, { label: 'Qty', num: 1 }, { label: 'Amount', num: 2 }],
-    rows, total: ['Total', '', rows.reduce((n, x) => n + x[2], 0), stockValue],
+  // Items in stock as one grouped table (Yamuna, 2026-12-13): Brand (light green) -> Model (light grey) -> each stock
+  // record (white: colour, memory, RAM, IMEI 1, IMEI 2 or serial), all shown, no expand / collapse. Value = selling
+  // price x qty everywhere. `groups` is drawn by the app (sort + search); rows + levels go to print and Excel.
+  const sections = stockSections(inv);
+  const stockTable = { title: 'Items in stock', sections, cols: [], rows: [],
+    grand: { q: sections.reduce((n, x) => n + x.q, 0), v: r2(sections.reduce((n, x) => n + x.v, 0)) },
     // the combo above the pie: by item, or the same stock by colour / by memory (2026-12-12)
     chart: { modes: [
       // drill-down (2026-12-12): By item: tap a model -> its colours / memory -> tap one -> the IMEI numbers;
@@ -383,20 +453,24 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 // the report as an A4 page (print, or "Save as PDF")
 export function reportHtml(rep, shopName) {
   const table = t => `<h3>${esc(t.title)}</h3><table><thead><tr>${t.cols.map(c => `<th class="${c.num ? 'n' : ''}">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${
-    t.rows.map(r => `<tr>${r.map((v, i) => `<td class="${t.cols[i].num ? 'n' : ''}">${esc(cellText(v, t.cols[i]))}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${t.cols.length}">Nothing in this period.</td></tr>`
+    t.rows.map((r, k) => `<tr class="${t.levels ? `lv-${t.levels[k]}` : ''}">${r.map((v, i) => `<td class="${t.cols[i].num ? 'n' : ''}">${esc(cellText(v, t.cols[i]))}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${t.cols.length}">Nothing in this period.</td></tr>`
   }${t.total ? `<tr class="tot">${t.total.map((v, i) => `<td class="${t.cols[i].num ? 'n' : ''}">${esc(cellText(v, t.cols[i]))}</td>`).join('')}</tr>` : ''}</tbody></table>`;
+  // a table split into category sections (Items in stock): one small table per section, then the grand total
+  const sectioned = t => `<h3>${esc(t.title)}</h3>${t.sections.map(sec => table({ ...sec, title: '' }).replace('<h3></h3>', `<h4>${esc(sec.label)}</h4>`)).join('')
+    }<table><tbody><tr class="tot"><td>Grand total</td><td class="n">${t.grand.q}</td><td class="n">${esc(`₹ ${money(t.grand.v)}`)}</td></tr></tbody></table>`;
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(rep.title)}</title><style>
   @page { size: A4; margin: 14mm; } body { font-family: Arial, sans-serif; color: #14213D; font-size: 12px; }
   h1 { font-size: 20px; margin: 0; } .sub { color: #5F6B66; margin: 2px 0 12px; }
   .cards { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; } .card { border: 1px solid #DCE5DF; border-radius: 6px; padding: 6px 10px; min-width: 120px; }
   .card.g { background: #DDF3E2; } .card b { display: block; font-size: 14px; }
-  h3 { font-size: 14px; margin: 14px 0 6px; background: #E2F1EB; padding: 6px 8px; }
+  h3 { font-size: 14px; margin: 14px 0 6px; background: #E2F1EB; padding: 6px 8px; } h4 { font-size: 13px; margin: 10px 0 4px; }
   table { width: 100%; border-collapse: collapse; } th, td { border: 1px solid #DCE5DF; padding: 4px 6px; text-align: left; }
   th { background: #F3F7F5; } .n { text-align: right; } tr.tot td { font-weight: bold; background: #DDF3E2; }
+  tr.lv-brand td { background: #DDF3E2; font-weight: bold; } tr.lv-model td { background: #F1F3F2; font-weight: bold; } tr.lv-item td { background: #fff; }
   .note { color: #5F6B66; font-size: 11px; margin-top: 8px; }
   </style></head><body><h1>${esc(rep.title)}</h1><div class="sub">${esc([shopName, rep.sub].filter(Boolean).join(' · '))} · printed ${esc(new Date().toLocaleString('en-IN'))}</div>
   <div class="cards">${rep.cards.map(c => `<div class="card${c.green ? ' g' : ''}">${esc(c.label)}<b>${esc(c.value)}</b></div>`).join('')}</div>
-  ${rep.tables.map(table).join('')}${rep.notes.map(n => `<div class="note">${esc(n)}</div>`).join('')}</body></html>`;
+  ${rep.tables.map(t => (t.sections ? sectioned(t) : table(t))).join('')}${rep.notes.map(n => `<div class="note">${esc(n)}</div>`).join('')}</body></html>`;
 }
 
 // the report as a CSV file for Excel: plain numbers (no ₹, no commas), one block per table
@@ -406,9 +480,21 @@ export function reportCsv(rep, shopName) {
   const out = [[rep.title], [[shopName, rep.sub].filter(Boolean).join(' - ')], []];
   for (const c of rep.cards) out.push([c.label, c.value.replace(/₹\s?/g, '').replace(/,/g, '')]);
   for (const t of rep.tables) {
-    out.push([], [t.title], t.cols.map(c => c.label));
-    for (const r of t.rows) out.push(r.map((v, i) => val(v, t.cols[i])));
-    if (t.total) out.push(t.total.map((v, i) => val(v, t.cols[i])));
+    if (t.sections) { // Items in stock: one block per category section, then the grand total
+      out.push([], [t.title]);
+      for (const sec of t.sections) {
+        out.push([], [sec.label], ['Level', ...sec.cols.map(c => c.label)]);
+        sec.rows.forEach((r, k) => out.push([{ brand: 'Brand', model: 'Model', item: 'Item' }[sec.levels[k]], ...r.map((v, i) => (v === '' ? '' : val(v, sec.cols[i])))]));
+        out.push(['Total', ...sec.total.map((v, i) => (v === '' ? '' : val(v, sec.cols[i])))]);
+      }
+      out.push([], ['Grand total', '', t.grand.q, t.grand.v]);
+      continue;
+    }
+    // grouped tables (Items in stock) keep their grouping: a first "Level" column (Brand / Model / Item)
+    const lv = t.levels ? k => [{ brand: 'Brand', model: 'Model', item: 'Item' }[t.levels[k]] || ''] : () => [];
+    out.push([], [t.title], [...(t.levels ? ['Level'] : []), ...t.cols.map(c => c.label)]);
+    t.rows.forEach((r, k) => out.push([...lv(k), ...r.map((v, i) => (v === '' ? '' : val(v, t.cols[i])))]));
+    if (t.total) out.push([...(t.levels ? ['Total'] : []), ...t.total.map((v, i) => (v === '' ? '' : val(v, t.cols[i])))]);
   }
   for (const n of rep.notes) out.push([], [n]);
   return out.map(r => r.map(q).join(',')).join('\r\n');

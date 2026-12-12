@@ -8,7 +8,7 @@ import { useShop } from '../useShop';
 import { catLabel, isUnit, isUnitItem } from '../catalog';
 import { TrashIcon } from '../ImportGroup';
 import ItemInfo from '../ItemInfo';
-import { Btn, Card, Chip, Field, H, ScanIconButton, cleanAmount, s, C } from '../ui';
+import { Btn, Card, Chip, Field, H, ScanIconButton, cleanAmount, s, C, SearchBox } from '../ui';
 
 const emptyCust = { name: '', mobile: '', address: '', gstin: '' };
 const GST_CHOICES = [0, 5, 12, 18, 28];
@@ -141,7 +141,7 @@ export default function BillingScreen() {
       <H>Items</H>
       <Card>
         <View style={s.row}>
-          <TextInput style={[s.input, { flex: 1, marginRight: 8 }]} placeholder="Search model, accessory, brand, IMEI or serial" value={q} onChangeText={search} />
+          <SearchBox style={{ flex: 1 }} placeholder="Search model, accessory, brand, IMEI or serial" value={q} onChangeText={search} />
           <ScanIconButton onPress={() => setScan(true)} />
         </View>
         {hits.map(h => (

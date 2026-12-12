@@ -2,7 +2,7 @@ import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { FlatList, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { db, findPhoneByImei, findProductByEan, hsnForType, phoneAddedText, upsertProduct } from '../db';
-import { fmtInput, parseInput } from '../dt';
+import { fmtDate, parseDate } from '../dt';
 import { INCH_OPTIONS, catLabel, isUnit, itemTypeOf, validEan } from '../catalog';
 import Scanner from '../Scanner';
 import OcrScanner from '../OcrScanner';
@@ -14,7 +14,7 @@ import { useShop } from '../useShop';
 import { Chevron, G } from '../InvoiceUI';
 import ImportGroup, { TrashIcon } from '../ImportGroup';
 import SubcatChips, { useSubcats } from '../SubcatChips';
-import { Btn, Card, Chip, DateTimeField, Dropdown, Field, ScanIconButton, Segmented, cleanAmount, s, C } from '../ui';
+import { Btn, Card, Chip, DateTimeField, Dropdown, Field, ScanIconButton, Segmented, cleanAmount, s, C, ClearX } from '../ui';
 
 const blank = { ean: '', name: '', brand: '', color: '', inch: '', ram: '', storage: '', mrp: '', hsn: '8517', gst_rate: '18', imei: '', imei2: '', serial: '', cost: '', price: '', qty: '1' };
 const RAM_OPTIONS = ['2 GB', '3 GB', '4 GB', '6 GB', '8 GB', '12 GB', '16 GB', '32 GB', '64 GB'];
@@ -49,7 +49,7 @@ export default function InventoryScreen({ route }) {
   const subcats = useSubcats(); // built-in and added accessory types
   const [f, setF] = useState(blank);
   const [eanMsg, setEanMsg] = useState('');
-  const [pdate, setPdate] = useState(fmtInput()); // purchase date and time, today by default
+  const [pdate, setPdate] = useState(fmtDate()); // purchase date (no time, 2026-12-13), today by default
   const [cat, setCat] = useState('phone');           // 'phone' | 'tv' | 'accessory'
   const [sub, setSub] = useState(DEFAULT_SUB);      // accessory sub category
   const [filterCat, setFilterCat] = useState('all'); // 'all' | 'phone' | 'tv' | 'accessory' | 'c:<own category>'
@@ -120,11 +120,11 @@ export default function InventoryScreen({ route }) {
   const oneEach = isPhone || (cat === 'tv' && !!f.serial.trim());
 
   const clearForm = () => {
-    setF(blank); setEanMsg(''); setPdate(fmtInput()); setSub(DEFAULT_SUB); setRaw(''); setRawOpen(false); setEditId(null); setEditShopId(null);
+    setF(blank); setEanMsg(''); setPdate(fmtDate()); setSub(DEFAULT_SUB); setRaw(''); setRawOpen(false); setEditId(null); setEditShopId(null);
   };
   // + : a blank form to add stock
   const openNew = useCallback(() => {
-    setF(blank); setEanMsg(''); setPdate(fmtInput()); setSub(DEFAULT_SUB); setRaw(''); setRawOpen(false); setEditId(null); setEditShopId(null);
+    setF(blank); setEanMsg(''); setPdate(fmtDate()); setSub(DEFAULT_SUB); setRaw(''); setRawOpen(false); setEditId(null); setEditShopId(null);
     setFormOpen(true);
   }, []);
   const closeForm = () => { clearForm(); setFormOpen(false); };
@@ -137,7 +137,7 @@ export default function InventoryScreen({ route }) {
     uid: `i${i.id}`, inv_id: i.id, saved: true, name: i.name, category: i.category || 'phone', subcategory: i.subcategory,
     brand: i.brand, color: i.color, storage: i.storage, ram: i.ram, inch: i.inch, manufacturer: i.manufacturer,
     imei: i.imei || '', imei2: i.imei2 || '', serial: i.serial || '', ean: i.ean, hsn: i.hsn, gst_rate: i.gst_rate,
-    qty: i.qty > 0 ? i.qty : 1, rate: String(i.cost || 0), price: String(i.price || 0),
+    qty: i.qty > 0 ? i.qty : 1, rate: String(i.cost || 0), price: String(i.price || 0), purchase_date: i.purchase_date || i.added_on,
   });
   // Save on the item screen: straight to stock
   const saveFromItem = async patches => {
@@ -148,10 +148,10 @@ export default function InventoryScreen({ route }) {
           const cur = items.find(x => `i${x.id}` === uid);
           if (!cur) continue;
           const n = { ...asRow(cur), ...pt };
-          await d.runAsync('UPDATE inventory SET name=?,brand=?,color=?,storage=?,ram=?,inch=?,imei=?,imei2=?,serial=?,price=?,qty=?,category=?,subcategory=? WHERE id=?',
+          await d.runAsync('UPDATE inventory SET name=?,brand=?,color=?,storage=?,ram=?,inch=?,imei=?,imei2=?,serial=?,price=?,qty=?,category=?,subcategory=?,purchase_date=? WHERE id=?',
             [n.name, n.brand || null, n.color || null, n.storage || null, n.ram || null, n.inch || null, n.imei || null, n.imei2 || null,
              n.serial || null, Number(n.price) || 0, pt.qty != null ? Number(pt.qty) : cur.qty, n.category || cur.category,
-             n.category === 'accessory' ? n.subcategory || null : cur.subcategory, cur.id]);
+             n.category === 'accessory' ? n.subcategory || null : cur.subcategory, pt.purchase_date || cur.purchase_date || null, cur.id]);
         }
       });
       load();
@@ -225,8 +225,8 @@ export default function InventoryScreen({ route }) {
 
   const save = async () => {
     if (!formShop) return Alert.alert('Choose a shop first');
-    const pIso = parseInput(pdate);
-    if (!pIso) return Alert.alert('Check the purchase date', 'Use the format YYYY-MM-DD HH:mm, for example 2026-11-30 14:30. Tap Now for the current time.');
+    const pIso = parseDate(pdate);
+    if (!pIso) return Alert.alert('Check the purchase date', 'Use the format YYYY-MM-DD, for example 2026-11-30, or pick it in the calendar.');
     if (!f.name.trim() || !f.price) return Alert.alert(isUnit(cat) ? 'Enter the model name and selling price' : 'Enter the item name and selling price');
     const i1 = isPhone ? f.imei.trim() : '', i2 = isPhone ? f.imei2.trim() : '';
     if (i1 && i1 === i2) return Alert.alert('IMEI 1 and IMEI 2 are the same', 'Scan or type the second IMEI.');
@@ -261,7 +261,7 @@ export default function InventoryScreen({ route }) {
         // keep the model details for the next unit; IMEIs, serial and prices are entered fresh
         setEanMsg('');
         setF({ ...blank, name: f.name, brand: f.brand, color: f.color, inch: f.inch, ram: f.ram, storage: f.storage, mrp: f.mrp, hsn: f.hsn, gst_rate: f.gst_rate });
-        setRaw(''); setPdate(fmtInput());
+        setRaw(''); setPdate(fmtDate());
         load();
         Alert.alert('Added to stock', 'The model details are kept for the next unit. Tap "Back to stock" when you are done.');
       }
@@ -384,12 +384,12 @@ export default function InventoryScreen({ route }) {
               {cat === 'tv' ? (
                 <>
                   <Field label="Model" value={f.name} onChangeText={set('name')} />
-                  <DateTimeField label="Purchase Date" value={pdate} onChange={setPdate} />
+                  <DateTimeField dateOnly label="Purchase Date" value={pdate} onChange={setPdate} />
                 </>
               ) : (
                 <View style={[s.row, { alignItems: 'flex-start' }]}>
                   <Field style={{ flex: 1, marginRight: 8 }} label="Color" value={f.color} onChangeText={set('color')} />
-                  <DateTimeField style={{ flex: 1, minWidth: 0 }} label="Purchase Date" value={pdate} onChange={setPdate} />
+                  <DateTimeField dateOnly style={{ flex: 1, minWidth: 0 }} label="Purchase Date" value={pdate} onChange={setPdate} />
                 </View>
               )}
               {isPhone && (
@@ -449,6 +449,7 @@ export default function InventoryScreen({ route }) {
             <View style={sk.search}>
               <TextInput style={{ flex: 1, fontSize: 15, color: C.ink, paddingVertical: 10 }} value={q} onChangeText={setQ}
                 placeholder="Search products, EAN, IMEI or model" placeholderTextColor="#8A9692" />
+              <ClearX value={q} onClear={setQ} />
               <ScanIconButton onPress={() => setOcr('search')} />
             </View>
             <View style={[s.row, { alignItems: 'center', marginBottom: 10 }]}>
@@ -582,7 +583,7 @@ export default function InventoryScreen({ route }) {
 
       {!!openGroup && (
         <ImportGroup items={openRows.map(asRow)} allRows={items.map(asRow)}
-          onPatch={saveFromItem} onRemove={removeOne} onClose={() => setOpenKey(null)} title="Stock item" />
+          onPatch={saveFromItem} onRemove={removeOne} onClose={() => setOpenKey(null)} title="Stock item" withDate />
       )}
       <Scanner visible={!!scan} want={scan} onClose={() => setScan(null)} hint={HINTS[scan]} accept={accept} onScan={onScanned} />
       <OcrScanner visible={!!ocr} only={ocr === 'search' ? SEARCH_FIELDS : ocr && ocr !== 'all' ? [ocr] : null} anyOne={ocr === 'search'} noEdit={ocr === 'search'} onClose={() => setOcr(null)} onResult={onOcr} />

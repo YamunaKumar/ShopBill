@@ -7,10 +7,8 @@ import { TrashIcon } from '../ImportGroup';
 import { money } from '../invoice';
 import { G } from '../InvoiceUI';
 import { DocIcon } from '../Icons';
-import { Dropdown, Segmented, s, C } from '../ui';
-import PurchaseScreen from './PurchaseScreen';
+import { Dropdown, s, C, SearchBox } from '../ui';
 
-const TYPES = [{ id: 'customer', label: 'Customer invoices' }, { id: 'supplier', label: 'Supplier invoices' }];
 const DATES = [
   { id: 'all', label: 'All dates' }, { id: 'today', label: 'Today' }, { id: 'yesterday', label: 'Yesterday' },
   { id: 'week', label: 'Last 7 days' }, { id: 'month', label: 'This month' }, { id: 'lastmonth', label: 'Last month' },
@@ -73,10 +71,10 @@ const InvoiceCard = React.memo(({ i, onOpen, onDelete }) => (
 ));
 
 export default function InvoicesScreen({ navigation, route }) {
-  const [type, setType] = useState('customer');
-  // Home's "Supplier" tile opens this page on the supplier tab
+  // customer invoices only (Yamuna, 2026-12-13): supplier invoices have their own page (SupplierInvoices);
+  // an old link to this page with { type: 'supplier' } goes there
   const want = route?.params?.type;
-  useEffect(() => { if (want) { setType(want); navigation.setParams({ type: undefined }); } }, [want, navigation]);
+  useEffect(() => { if (want === 'supplier') { navigation.setParams({ type: undefined }); navigation.navigate('SupplierInvoices'); } }, [want, navigation]);
   const [list, setList] = useState([]);
   const [q, setQ] = useState('');
   const [shop, setShop] = useState('all');
@@ -117,13 +115,11 @@ export default function InvoicesScreen({ navigation, route }) {
 
   return (
     <View style={s.screen}>
-      <Segmented value={type} options={TYPES} onSelect={setType} />
-      {type === 'supplier' ? <PurchaseScreen /> : (
+      {(
         <FlatList data={shown} keyExtractor={i => String(i.id)} keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
             <View>
-              <TextInput style={[s.input, { marginBottom: 10 }]} value={q} onChangeText={setQ}
-                placeholder="Search by Invoice No., Customer or Shop" placeholderTextColor="#8A9692" />
+              <SearchBox style={{ marginBottom: 10 }} value={q} onChangeText={setQ} placeholder="Search by Invoice No., Customer or Shop" />
               <View style={s.row}>
                 <View style={{ flex: 1, marginRight: 8 }}><Dropdown value={shop} options={shops} onSelect={setShop} /></View>
                 <View style={{ flex: 1 }}><Dropdown value={date} options={DATES} onSelect={setDate} /></View>

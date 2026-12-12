@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { fmtInput, parseInput } from './dt';
+import { fmtDate, fmtInput, parseDate, parseInput } from './dt';
 
 // A calendar for the date and time fields: opens on the date already in the field (today if the field is empty or
 // not a valid date). Pick a day, set the time, OK writes "YYYY-MM-DD HH:mm" back. No native date picker needed.
@@ -9,7 +9,8 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 const DAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 const p2 = n => String(n).padStart(2, '0');
 
-export default function Calendar({ visible, value, onPick, onClose }) {
+// dateOnly: no time row, OK writes "YYYY-MM-DD"
+export default function Calendar({ visible, value, onPick, onClose, dateOnly }) {
   const [sel, setSel] = useState(new Date());
   const [view, setView] = useState({ y: 0, m: 0 }); // the month shown
   const [hh, setHh] = useState('00');
@@ -18,7 +19,7 @@ export default function Calendar({ visible, value, onPick, onClose }) {
   // opened: start on the field's date and time
   useEffect(() => {
     if (!visible) return;
-    const iso = parseInput(value);
+    const iso = dateOnly ? parseDate(value) : parseInput(value);
     const d = iso ? new Date(iso) : new Date();
     setSel(d);
     setView({ y: d.getFullYear(), m: d.getMonth() });
@@ -35,6 +36,7 @@ export default function Calendar({ visible, value, onPick, onClose }) {
   const move = k => setView(v => { const d = new Date(v.y, v.m + k, 1); return { y: d.getFullYear(), m: d.getMonth() }; });
 
   const ok = () => {
+    if (dateOnly) return onPick(fmtDate(sel));
     const h = Math.min(23, Number(hh) || 0), mi = Math.min(59, Number(mm) || 0);
     onPick(fmtInput(new Date(sel.getFullYear(), sel.getMonth(), sel.getDate(), h, mi)));
   };
@@ -63,13 +65,13 @@ export default function Calendar({ visible, value, onPick, onClose }) {
               })}
             </View>
           ))}
-          <View style={st.time}>
+          {!dateOnly && <View style={st.time}>
             <Text style={{ color: MUTE, marginRight: 10 }}>Time</Text>
             <TextInput style={st.tIn} value={hh} keyboardType="number-pad" maxLength={2} onChangeText={v => setHh(v.replace(/\D/g, ''))} />
             <Text style={{ fontSize: 18, color: INK, marginHorizontal: 6 }}>:</Text>
             <TextInput style={st.tIn} value={mm} keyboardType="number-pad" maxLength={2} onChangeText={v => setMm(v.replace(/\D/g, ''))} />
             <Text style={{ color: MUTE, marginLeft: 10 }}>(24 hour)</Text>
-          </View>
+          </View>}
           <View style={{ flexDirection: 'row', padding: 12 }}>
             <TouchableOpacity onPress={onClose} style={[st.btn, { backgroundColor: '#fff', borderWidth: 1, borderColor: BTN, marginRight: 8 }]}>
               <Text style={{ color: BTN, fontWeight: '700' }}>Cancel</Text>

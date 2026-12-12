@@ -8,6 +8,7 @@ import BillingScreen from './src/screens/BillingScreen';
 import InventoryScreen from './src/screens/InventoryScreen';
 import CustomersScreen from './src/screens/CustomersScreen';
 import InvoicesScreen from './src/screens/InvoicesScreen';
+import SupplierInvoicesScreen from './src/screens/SupplierInvoicesScreen';
 import ShopScreen from './src/screens/ShopScreen';
 import ProductsScreen from './src/screens/ProductsScreen';
 import PurchaseDetailScreen from './src/screens/PurchaseDetailScreen';
@@ -40,7 +41,7 @@ const screenOptions = ({navigation, route}) => ({
 
 const BackToInvoices = ({navigation}) => (
   <TouchableOpacity
-    onPress={() => navigation.navigate('Invoices')}
+    onPress={() => navigation.navigate('SupplierInvoices')}
     style={st.back}>
     <Text style={st.backText}>{'‹ Back'}</Text>
   </TouchableOpacity>
@@ -279,7 +280,8 @@ export default function App() {
         />
         <Tab.Screen name="Products" component={ProductsScreen} />
         <Tab.Screen name="Buyers" component={CustomersScreen} options={{title: 'Customers'}} />
-        <Tab.Screen name="Invoices" component={InvoicesScreen} />
+        <Tab.Screen name="Invoices" component={InvoicesScreen} options={{title: 'Customer invoices'}} />
+        <Tab.Screen name="SupplierInvoices" component={SupplierInvoicesScreen} options={{title: 'Supplier invoices'}} />
         <Tab.Screen name="Shop" component={ShopScreen} />
         <Tab.Screen name="Reports" component={ReportsScreen} />
         <Tab.Screen

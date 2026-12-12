@@ -5,7 +5,7 @@ import { clearTransfers, db } from '../db';
 import { currentMember } from '../sync';
 import { TrashIcon } from '../ImportGroup';
 import { G } from '../InvoiceUI';
-import { Btn, Dropdown, s, C } from '../ui';
+import { Btn, Dropdown, s, C, SearchBox } from '../ui';
 import { dmy } from './InvoicesScreen';
 
 // Stock transfer history: one card per transfer (number, date, from -> to, units, status). Tap: the details.
@@ -51,8 +51,7 @@ export default function TransfersScreen({ navigation }) {
         ListHeaderComponent={
           <View>
             <Btn title="+  New stock transfer" onPress={() => navigation.navigate('NewTransfer', { at: Date.now() })} style={{ marginBottom: 12 }} />
-            <TextInput style={[s.input, { marginBottom: 10 }]} value={q} onChangeText={setQ}
-              placeholder="Search by transfer no., shop or remarks" placeholderTextColor="#8A9692" />
+            <SearchBox style={{ marginBottom: 10 }} value={q} onChangeText={setQ} placeholder="Search by transfer no., shop or remarks" />
             <Dropdown value={shop} options={shops} onSelect={setShop} />
             <View style={st.head}>
               <Text style={[st.headT, { flex: 1 }]}>Transfer History ({shown.length})</Text>

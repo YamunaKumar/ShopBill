@@ -13,7 +13,8 @@ export default function ItemInfo({ item, onClose }) {
   const rows = [
     ['Category', catLabel(i.category, i.subcategory)], ['Brand', i.brand], tv ? ['Inch', i.inch ? `${i.inch} Inch` : ''] : ['Colour', i.color],
     ...(phone ? [['Memory', i.storage], ['RAM', i.ram], ['IMEI 1', i.imei], ['IMEI 2', i.imei2]] : []),
-    ['Serial No', i.serial], ['HSN', i.hsn], ['GST', `${i.gst_rate ?? 0}%`], ['Selling price', `₹ ${money(i.price)}`],
+    ['Serial No', i.serial], ...(i.category === 'accessory' ? [] : [['HSN', i.hsn]]), // no HSN for accessories (2026-12-13)
+    ['GST', `${i.gst_rate ?? 0}%`], ['Selling price', `₹ ${money(i.price)}`],
     ...(phone || tv ? [] : [['In stock', String(i.qty)]]),
   ];
   return (

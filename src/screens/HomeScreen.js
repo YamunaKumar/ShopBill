@@ -10,10 +10,10 @@ const TILES = [
   ['Bill', 'New Bill', 'Sell items and make an invoice', '🧾', '#2F6FED', '#E6EEFD'],
   ['Stock', 'Stock', 'Phones, TVs and accessories', '📦', '#3BB54A', '#E7F6E9'],
   ['Transfers', 'Stock Transfer', 'Move stock between your shops, with history', '🔁', '#F28C28', '#FDEFE1'],
-  ['Invoices', 'Invoices', 'Customer and supplier invoices', '🗂️', '#8B5CF6', '#F0EAFE'],
+  ['Invoices', 'Invoices', 'Customer invoices', '🗂️', '#8B5CF6', '#F0EAFE'],
   ['Buyers', 'Customers', 'Customer history', '👥', '#1FB5D6', '#E2F6FA'],
   ['Shop', 'Shop', 'Shop details and GST number', '🏪', '#2F6FED', '#E6EEFD'],
-  ['Invoices', 'Supplier', 'Supplier invoices and purchase history', '🚚', '#3157C9', '#E6EBFA', { type: 'supplier' }],
+  ['SupplierInvoices', 'Supplier', 'Supplier invoices and purchase history', '🚚', '#3157C9', '#E6EBFA'],
   ['Reports', 'Reports', 'Sales, stock availability and stock value', '📊', '#E0457B', '#FCE8EF'],
 ];
 
