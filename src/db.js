@@ -62,6 +62,7 @@ async function init() {
       name TEXT, category TEXT, subcategory TEXT, qty INTEGER, cost REAL, imei TEXT, imei2 TEXT, serial TEXT);
     CREATE TABLE IF NOT EXISTS subcats(id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, created_on TEXT);
     CREATE TABLE IF NOT EXISTS fees(id INTEGER PRIMARY KEY, name TEXT, hsn TEXT, match TEXT, created_on TEXT);
+    CREATE TABLE IF NOT EXISTS activity_log(id INTEGER PRIMARY KEY, at TEXT, user TEXT, ui TEXT, action TEXT);
   `);
   const n = await d.getFirstAsync('SELECT COUNT(*) c FROM shops');
   if (!n.c) await d.runAsync(

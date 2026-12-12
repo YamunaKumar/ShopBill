@@ -6,6 +6,7 @@ import { currentMember } from '../sync';
 import { TrashIcon } from '../ImportGroup';
 import { Btn, Card, Field, H, s, C } from '../ui';
 import { gstinValid } from '../invoiceParse';
+import { logAct } from '../activityLog';
 
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/;
 
@@ -34,6 +35,7 @@ export default function ShopScreen({ onChanged }) {
     if (same) return Alert.alert('GST number already used', `"${same.name}" already has this GST number. Each shop needs a different one.`);
     await d.runAsync('UPDATE shops SET name=?,address=?,phone=?,gstin=?,state_code=?,prefix=?,terms=? WHERE id=?',
       [f.name.trim(), f.address, f.phone, g, g.slice(0, 2), f.prefix, f.terms, f.id]);
+    await logAct('Shop', `Edited shop ${f.name.trim()}, GSTIN ${g}`);
     await load(); onChanged?.(); Alert.alert('Shop details saved');
   };
   const activate = async id => {
@@ -41,11 +43,13 @@ export default function ShopScreen({ onChanged }) {
     const t = await d.getFirstAsync('SELECT gstin FROM shops WHERE id=?', [id]);
     if (!t || !t.gstin) return Alert.alert('Save the GST number first', 'A shop needs a GST number before it can be used for billing.');
     await d.runAsync('UPDATE shops SET active=CASE WHEN id=? THEN 1 ELSE 0 END', [id]);
+    await logAct('Shop', `Set billing shop ${(shops.find(x => x.id === id) || {}).name || `#${id}`}`);
     await load(); onChanged?.();
   };
   const add = async () => {
     const d = await db();
     const r = await d.runAsync("INSERT INTO shops(name,address,phone,gstin,state_code,prefix,terms,active) VALUES('New shop','','','','33','INV','',0)");
+    await logAct('Shop', 'Added a new shop');
     await load(); setF((await d.getFirstAsync('SELECT * FROM shops WHERE id=?', [r.lastInsertRowId])));
   };
 
@@ -53,7 +57,7 @@ export default function ShopScreen({ onChanged }) {
   const askDelete = () => Alert.alert('Delete shop?', `"${f.name}" will be deleted, on every device. This cannot be undone.`, [
     { text: 'No', style: 'cancel' },
     { text: 'Yes', style: 'destructive', onPress: async () => {
-      try { await deleteShop(f.id); setF(null); await load(); onChanged?.(); Alert.alert('Shop deleted'); }
+      try { await deleteShop(f.id); await logAct('Shop', `Deleted shop ${f.name}, GSTIN ${f.gstin || '-'}`); setF(null); await load(); onChanged?.(); Alert.alert('Shop deleted'); }
       catch (e) { Alert.alert('Cannot delete this shop', String((e && e.message) || e)); }
     } },
   ]);

@@ -7,6 +7,7 @@ import { TrashIcon } from '../ImportGroup';
 import { G } from '../InvoiceUI';
 import { Btn, Dropdown, s, C, SearchBox } from '../ui';
 import { dmy } from './InvoicesScreen';
+import { logAct } from '../activityLog';
 
 // Stock transfer history: one card per transfer (number, date, from -> to, units, status). Tap: the details.
 // "New stock transfer" opens the three-step form (NewTransferScreen).
@@ -30,7 +31,7 @@ export default function TransfersScreen({ navigation }) {
   const askClear = () => Alert.alert('Clear transfer history?',
     `All ${list.length} stock transfer(s) will be deleted, on every device. Every item stays in the shop it is in now. This cannot be undone.`, [
       { text: 'No', style: 'cancel' },
-      { text: 'Yes', style: 'destructive', onPress: () => clearTransfers().then(() => setTick(x => x + 1)).catch(e => Alert.alert('Could not clear', String((e && e.message) || e))) },
+      { text: 'Yes', style: 'destructive', onPress: () => clearTransfers().then(() => logAct('Stock transfer', `Cleared transfer history (${list.length} transfer(s))`)).then(() => setTick(x => x + 1)).catch(e => Alert.alert('Could not clear', String((e && e.message) || e))) },
     ]);
 
   const shops = useMemo(() => {

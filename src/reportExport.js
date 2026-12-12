@@ -23,3 +23,8 @@ function base64(text) {
 export async function saveCsv(csv, name) {
   await Share.open({ url: `data:text/csv;base64,${base64(`﻿${csv}`)}`, filename: name, type: 'text/csv', failOnCancel: false });
 }
+
+// a plain text file (the activity log) to the share sheet: WhatsApp, Gmail, Drive, Files ...
+export async function shareText(text, name) {
+  await Share.open({ url: `data:text/plain;base64,${base64(text)}`, filename: name, type: 'text/plain', failOnCancel: false });
+}

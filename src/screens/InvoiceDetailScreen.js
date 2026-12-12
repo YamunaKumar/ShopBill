@@ -9,6 +9,7 @@ import {G} from '../InvoiceUI';
 import {Btn, Chip, Field, cleanAmount, s, C} from '../ui';
 import {askDeleteInvoice, dmy} from './InvoicesScreen';
 import ImportGroup, {TrashIcon} from '../ImportGroup';
+import { logAct } from '../activityLog';
 
 const GST_CHOICES = [0, 5, 12, 18, 28];
 const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -146,6 +147,7 @@ export default function InvoiceDetailScreen({route, navigation}) {
         interState: inter,
         customer: custDraft || undefined,
       });
+      await logAct('Customer invoices', `Edited bill ${inv.number}`);
       clearDraft();
       setReload(x => x + 1);
       Alert.alert('Invoice saved', `${inv.number} was changed. Stock was updated.`);

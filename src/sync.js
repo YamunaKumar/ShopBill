@@ -205,7 +205,7 @@ export async function signUp(email, password) {
 // own categories) WITHOUT telling the cloud (the sync triggers are quiet meanwhile), forget the sync position and
 // log out. The built-in brand and HSN lists stay. The cloud itself is cleared separately (SQL in Supabase).
 const ERASE_TABLES = ['invoice_lines', 'invoices', 'transfer_lines', 'transfers', 'purchase_lines', 'purchases', 'suppliers',
-  'inventory', 'products', 'customers', 'subcats', 'categories', 'fees', 'shops', 'sync_deleted', 'sync_fkfix'];
+  'inventory', 'products', 'customers', 'subcats', 'categories', 'fees', 'activity_log', 'shops', 'sync_deleted', 'sync_fkfix'];
 const KEEP_TABLES = ['brands', 'hsn_master']; // starting lists: sent to the cloud again at the next sync
 export async function eraseThisDevice() {
   await wipeLocal((await db()).quiet);

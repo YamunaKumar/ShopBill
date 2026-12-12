@@ -7,6 +7,7 @@ import { catLabel, isUnitItem } from '../catalog';
 import { G } from '../InvoiceUI';
 import { useShop } from '../useShop';
 import { Btn, Chip, DateTimeField, Dropdown, s, C, SearchBox } from '../ui';
+import { logAct } from '../activityLog';
 
 // New stock transfer in three steps, then the result:
 //  1 Shops: From shop and To shop (never the same) and the transfer date;
@@ -142,6 +143,7 @@ export default function NewTransferScreen({ navigation, route }) {
       }
       const iso = parseInput(date);
       const res = await createTransfer({ fromShop: from, toShop: to, date: iso, remarks, items });
+      await logAct('Stock transfer', `Created transfer ${res && res.number ? res.number : ''}, ${shopName(from)} to ${shopName(to)}, ${units} unit(s)`);
       setDone({ ...res, from: shopName(from), to: shopName(to), products: chosen.length, units, date: iso });
       setStep(4);
     } catch (e) {

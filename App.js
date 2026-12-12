@@ -19,7 +19,7 @@ import InvoicePdfScreen from './src/screens/InvoicePdfScreen';
 import TransfersScreen from './src/screens/TransfersScreen';
 import NewTransferScreen from './src/screens/NewTransferScreen';
 import TransferDetailScreen from './src/screens/TransferDetailScreen';
-import {DownloadIcon, PdfIcon, ShareIcon} from './src/Icons';
+import {DocIcon, DownloadIcon, PdfIcon, ShareIcon} from './src/Icons';
 import {downloadInvoicePdf, printInvoice, shareInvoicePdf} from './src/invoice';
 import {MenuButton} from './src/Menu';
 import {hasSession, isStaff, onSignedOut, restoreMember, signOut, startAutoSync, syncNow} from './src/sync';
@@ -27,6 +27,7 @@ import CloudScreen from './src/screens/CloudScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import GstSetupScreen from './src/screens/GstSetupScreen';
 import ReportsScreen from './src/screens/ReportsScreen';
+import ActivityLogScreen from './src/screens/ActivityLogScreen';
 
 const Tab = createBottomTabNavigator();
 
@@ -156,12 +157,28 @@ const HomeTitle = () => (
     <Text style={st.brandText}>ShopBill</Text>
   </View>
 );
+// log icon (Yamuna, 2026-12-13): opens the activity log, which can be shared as a file
+const LogButton = ({navigation}) => (
+  <TouchableOpacity onPress={() => navigation.navigate('ActivityLog')} accessibilityLabel="Activity log" style={st.logBtn}>
+    <DocIcon color="#fff" size={24} />
+    <Text style={st.logText}>Log</Text>
+  </TouchableOpacity>
+);
 const homeOptions = ({navigation, route}) => ({
   headerStyle: {backgroundColor: HOME_BAR},
   headerTitle: HomeTitle,
   headerTitleAlign: 'left',
   headerLeft: () => <MenuButton navigation={navigation} current={route.name} color="#fff" />,
-  headerRight: () => <AccountButton navigation={navigation} />,
+  headerRight: () => (
+    <View style={st.actions}>
+      <LogButton navigation={navigation} />
+      <AccountButton navigation={navigation} />
+    </View>
+  ),
+});
+const logOptions = ({navigation}) => ({
+  title: 'Activity log',
+  headerLeft: () => <BackArrow onPress={() => navigation.navigate('Home')} />,
 });
 
 const stockOptions = ({navigation}) => ({
@@ -284,6 +301,7 @@ export default function App() {
         <Tab.Screen name="SupplierInvoices" component={SupplierInvoicesScreen} options={{title: 'Supplier invoices'}} />
         <Tab.Screen name="Shop" component={ShopScreen} />
         <Tab.Screen name="Reports" component={ReportsScreen} />
+        <Tab.Screen name="ActivityLog" component={ActivityLogScreen} options={logOptions} />
         <Tab.Screen
           name="Cloud"
           component={CloudScreen}
@@ -337,6 +355,8 @@ const st = StyleSheet.create({
   brand: {flexDirection: 'row', alignItems: 'center'},
   brandIcon: {fontSize: 22, marginRight: 8},
   brandText: {color: '#fff', fontSize: 22, fontWeight: '800'},
+  logBtn: {alignItems: 'center', paddingHorizontal: 8, paddingVertical: 2},
+  logText: {color: '#fff', fontSize: 10, fontWeight: '700', marginTop: 1},
   avatarWrap: {paddingHorizontal: 14, paddingVertical: 4},
   avatar: {width: 38, height: 38, borderRadius: 19, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center'},
   avatarText: {color: '#1F2937', fontSize: 15, fontWeight: '800'},

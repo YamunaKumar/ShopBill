@@ -7,6 +7,7 @@ import { catLabel } from '../catalog';
 import { G } from '../InvoiceUI';
 import { Btn, s } from '../ui';
 import { statusBadge } from './TransfersScreen';
+import { logAct } from '../activityLog';
 
 // One stock transfer: number, status, shops, date, remarks, every item (with IMEI / serial) and the total.
 // A transfer is never deleted: "Reverse transfer" moves the same items back as a new transfer.
@@ -38,6 +39,7 @@ export default function TransferDetailScreen({ route, navigation }) {
       setBusy(true);
       try {
         const r = await reverseTransfer(id);
+        await logAct('Stock transfer', `Reversed transfer ${data.t.number} as ${r.number}`);
         Alert.alert('Transfer reversed', `The items are back in ${data.t.from_name}. Reversal number: ${r.number}.`);
         load();
       } catch (e) {

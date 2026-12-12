@@ -31,7 +31,9 @@ const infoOf = r => ({ name: str(r.name), brand: str(r.brand), manufacturer: str
   ram: str(r.ram), subcategory: r.subcategory || (r.category === 'accessory' ? DEFAULT_SUB : ''),
   pdate: r.purchase_date && !Number.isNaN(new Date(r.purchase_date).getTime()) ? fmtDate(new Date(r.purchase_date)) : '' });
 const unitOf = r => ({ imei: str(r.imei), imei2: str(r.imei2), serial: str(r.serial) });
-const imeiFixed = r => !!r.imei && (r.imeiLocked || r.saved); // read from the PDF, or saved
+// IMEI 1 is fixed on the item page once it has a value: Stock items and New supplier invoice items (Yamuna, 2026-12-13);
+// an item without IMEI 1 gets a box to type or scan it
+const imeiFixed = r => !!r.imei;
 
 // canDelete: false on a saved invoice (its stock is deleted with the whole invoice)
 // readOnly: view only (a sold item on a customer invoice): no pencil, trash, typing or Save
@@ -80,20 +82,21 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
     if (accLike && !info.subcategory) return Alert.alert('Choose the accessory type', 'Pick the type, or tap + to add a new one (e.g. Smart Watch).');
     if (canQty && !(qty >= 1)) return Alert.alert('Check the quantity', 'The quantity must be 1 or more.');
     const seen = new Set();
-    const others = allRows.filter(x => !items.includes(x));
+    // the other rows, by uid (Stock builds items and allRows as separate copies, so the same phone must not count as "another")
+    const mine = new Set(items.map(x => String(x.uid)));
+    const others = allRows.filter(x => !mine.has(String(x.uid)));
     if (phone) {
       for (const r of items) {
         const u = units[r.uid];
-        if (imeiFixed(r) && !u.imei.trim()) return Alert.alert('Enter IMEI 1', 'IMEI 1 cannot be left empty. Type it or scan it.');
         for (const [k, name] of [['imei', 'IMEI 1'], ['imei2', 'IMEI 2']]) {
           const v = u[k].trim();
           if (!v) continue;
           if (!luhnValid(v)) return Alert.alert('Check the IMEI', `${name} ${v} is not a valid IMEI (15 digits, check digit).`);
-          if (seen.has(v) || others.some(x => x.imei === v || x.imei2 === v)) return Alert.alert('Check the IMEI', `${name} ${v} is on another phone of this invoice.`);
+          if (seen.has(v) || others.some(x => x.imei === v || x.imei2 === v)) return Alert.alert('Check the IMEI', `${name} ${v} is already on another phone.`);
           seen.add(v);
         }
         const sn = u.serial.trim();
-        if (sn && (seen.has(`sn:${sn}`) || others.some(x => x.serial === sn))) return Alert.alert('Check the serial number', `Serial No. ${sn} is on another item of this invoice.`);
+        if (sn && (seen.has(`sn:${sn}`) || others.some(x => x.serial === sn))) return Alert.alert('Check the serial number', `Serial No. ${sn} is already on another item.`);
         if (sn) seen.add(`sn:${sn}`);
       }
     }
@@ -193,11 +196,18 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
             <Section title={infoTitle(cat)} startOpen>
               {editInfo ? (
                 <View style={{ padding: 10 }}>
-                  {/* phones, same order as Add stock (Yamuna, 2026-12-13): IMEI 1 (editable since 2026-12-13), IMEI 2, Brand | Model,
+                  {/* phones, same order as Add stock (Yamuna, 2026-12-13): IMEI 1 (fixed plain text once it has a value), IMEI 2, Brand | Model,
                       Color | Purchase Date, Memory, RAM, Serial No (Scan). TVs: Brand, Model | Inch, Serial No last. */}
                   {one && phone && (
                     <View>
-                      <ImeiInput label="IMEI 1" value={u1.imei} onChange={setU(first.uid, 'imei')} onScan={() => setScanFor({ uid: first.uid, k: 'imei' })} />
+                      {imeiFixed(first) ? (
+                        <View style={{ marginBottom: 10 }}>
+                          <Text style={s.label}>IMEI 1</Text>
+                          <Text style={st.plain} selectable>{first.imei}</Text>
+                        </View>
+                      ) : (
+                        <ImeiInput label="IMEI 1" value={u1.imei} onChange={setU(first.uid, 'imei')} onScan={() => setScanFor({ uid: first.uid, k: 'imei' })} />
+                      )}
                       <ImeiInput label="IMEI 2" value={u1.imei2} onChange={setU(first.uid, 'imei2')} onScan={() => setScanFor({ uid: first.uid, k: 'imei2' })} />
                     </View>
                   )}
@@ -325,7 +335,14 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
                             </TouchableOpacity>
                             {phone && open && (
                               <View style={{ marginTop: 8 }}>
-                                <ImeiInput label="IMEI 1" value={u.imei} onChange={setU(r.uid, 'imei')} onScan={() => setScanFor({ uid: r.uid, k: 'imei' })} />
+                                {imeiFixed(r) ? (
+                                  <View style={{ marginBottom: 10 }}>
+                                    <Text style={s.label}>IMEI 1</Text>
+                                    <Text style={st.plain} selectable>{r.imei}</Text>
+                                  </View>
+                                ) : (
+                                  <ImeiInput label="IMEI 1" value={u.imei} onChange={setU(r.uid, 'imei')} onScan={() => setScanFor({ uid: r.uid, k: 'imei' })} />
+                                )}
                                 <ImeiInput label="IMEI 2 (optional)" value={u.imei2} onChange={setU(r.uid, 'imei2')} onScan={() => setScanFor({ uid: r.uid, k: 'imei2' })} />
                                 <Field label="Serial number" value={u.serial} onChangeText={setU(r.uid, 'serial')} autoCapitalize="characters" />
                               </View>

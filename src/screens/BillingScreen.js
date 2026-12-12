@@ -9,6 +9,7 @@ import { catLabel, isUnit, isUnitItem } from '../catalog';
 import { TrashIcon } from '../ImportGroup';
 import ItemInfo from '../ItemInfo';
 import { Btn, Card, Chip, Field, H, ScanIconButton, cleanAmount, s, C, SearchBox } from '../ui';
+import { logAct } from '../activityLog';
 
 const emptyCust = { name: '', mobile: '', address: '', gstin: '' };
 const GST_CHOICES = [0, 5, 12, 18, 28];
@@ -117,6 +118,8 @@ export default function BillingScreen() {
     if (lines.some(l => !(Number(l.price) > 0))) return Alert.alert('Price missing', 'An item has no selling price. Enter the price on that line.');
     try {
       const id = await createInvoice({ shop, customer: cust, lines: billLines, discountType: dType, discountVal: dVal, interState: inter, payMode: pay });
+      const made = await (await db()).getFirstAsync('SELECT number, total FROM invoices WHERE id=?', [id]).catch(() => null);
+      await logAct('New bill', `Created bill ${made ? made.number : `#${id}`}, ${cust.name.trim()} ${cust.mobile}, ${lines.length} item(s), Rs. ${made ? made.total : ''}`);
       Alert.alert('Invoice saved', 'What would you like to do?', [
         { text: 'Print', onPress: () => printInvoice(id) },
         { text: 'Share PDF', onPress: () => shareInvoicePdf(id) },

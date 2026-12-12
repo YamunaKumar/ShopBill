@@ -8,6 +8,7 @@ import { money } from '../invoice';
 import { G } from '../InvoiceUI';
 import { DocIcon } from '../Icons';
 import { Dropdown, s, C, SearchBox } from '../ui';
+import { logAct } from '../activityLog';
 
 const DATES = [
   { id: 'all', label: 'All dates' }, { id: 'today', label: 'Today' }, { id: 'yesterday', label: 'Yesterday' },
@@ -45,7 +46,11 @@ export function askDeleteInvoice(inv, done) {
 Its items go back into stock. This cannot be undone.`, [
     { text: 'No', style: 'cancel' },
     { text: 'Yes', style: 'destructive', onPress: async () => {
-      try { await deleteInvoice(inv.id); done && done(); }
+      try {
+        await deleteInvoice(inv.id);
+        await logAct('Customer invoices', `Deleted bill ${inv.number}${inv.total != null ? `, Rs. ${inv.total}` : ''}`);
+        done && done();
+      }
       catch (e) { Alert.alert('Could not delete the invoice', String((e && e.message) || e)); }
     } },
   ]);

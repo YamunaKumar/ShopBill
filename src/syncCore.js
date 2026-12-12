@@ -23,6 +23,7 @@ export const SYNC_TABLES = [
   ['purchase_lines', { purchase_id: 'purchases', inventory_id: 'inventory' }],
   ['transfers', { from_shop: 'shops', to_shop: 'shops', reverses_id: 'transfers' }],
   ['transfer_lines', { transfer_id: 'transfers', from_inv_id: 'inventory', to_inv_id: 'inventory', product_id: 'products' }],
+  ['activity_log', {}], // who did what (activityLog.js); staff may add lines (shop_uid null)
 ];
 const FK = Object.fromEntries(SYNC_TABLES);
 const ORDER = SYNC_TABLES.map(([t]) => t);

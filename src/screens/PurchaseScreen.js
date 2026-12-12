@@ -12,6 +12,7 @@ import Scanner from '../Scanner';
 import OcrScanner from '../OcrScanner';
 import ShopPicker from '../ShopPicker';
 import { pickPdf, readInvoiceRows, parseInvoiceRows } from '../pdfImport';
+import { itemText as logItem, logAct } from '../activityLog';
 import { useShop } from '../useShop';
 import { isStaff } from '../sync';
 import { Btn, Chip, DateTimeField, ClearX, Dropdown, Field, ScanIconButton, Segmented, cleanAmount, s, C } from '../ui';
@@ -363,6 +364,12 @@ export default function PurchaseScreen() {
           }
         }
       });
+      for (const [uid, pt] of Object.entries(patches)) {
+        const r = base.find(x => String(x.uid) === uid);
+        if (!r || !r.inv_id) continue;
+        const pu = await d.getFirstAsync('SELECT p.invoice_no FROM purchase_lines pl JOIN purchases p ON p.id=pl.purchase_id WHERE pl.inventory_id=?', [r.inv_id]).catch(() => null);
+        await logAct('Supplier invoices', `Edited ${logItem({ ...r, ...pt })}${pu ? ` (supplier invoice ${pu.invoice_no})` : ''}`);
+      }
       if (after) after();
       load();
     } catch (e) {
@@ -380,7 +387,11 @@ export default function PurchaseScreen() {
     `Are you sure you want to delete invoice ${pu.invoice_no || '(no number)'}? Its items are taken out of stock too.`, [
       { text: 'No', style: 'cancel' },
       { text: 'Yes', style: 'destructive', onPress: async () => {
-        try { await deletePurchase(pu.id); reset(); await load(); } catch (e) { Alert.alert('Cannot delete', String(e.message)); }
+        try {
+          await deletePurchase(pu.id);
+          await logAct('Supplier invoices', `Deleted supplier invoice ${pu.invoice_no || '(no number)'}, ${pu.sname || ''}, Rs. ${pu.total || 0}`);
+          reset(); await load();
+        } catch (e) { Alert.alert('Cannot delete', String(e.message)); }
       } },
     ]);
   // Override Information (phones): { uid: { field: value } } for the phones and details ticked in the popup
@@ -415,10 +426,14 @@ export default function PurchaseScreen() {
       mrp: Number(r.mrp) || 0, disc: Number(r.disc) || 0 }));
     setSaving(true);
     try {
+      const invNo = h.invoiceNo.trim() || randomInvoiceNo();
       await createPurchase({
         shop, supplier: { name: h.supplierName.trim(), gstin: h.gstin, address: h.address, phone: h.phone },
-        invoiceNo: h.invoiceNo.trim() || randomInvoiceNo(), irn: h.irn.trim(), purchaseDate: iso, invoiceTotal: Number(h.total) || 0, lines,
+        invoiceNo: invNo, irn: h.irn.trim(), purchaseDate: iso, invoiceTotal: Number(h.total) || 0, lines,
       });
+      // one line for the invoice, then one per item it added to stock
+      await logAct('Supplier invoices', `Created supplier invoice ${invNo}, ${h.supplierName.trim()}, ${lines.length} item(s)${imported ? ' (imported PDF)' : ''}`);
+      for (const l of lines) await logAct('Supplier invoices', `Added ${logItem(l)} (supplier invoice ${invNo})`);
       reset(); await load();
       Alert.alert('Supplier invoice saved', 'The items were added to stock. Their selling prices can be changed in the Stock menu.');
     } catch (e) {

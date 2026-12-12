@@ -10,6 +10,7 @@ import OcrScanner from '../OcrScanner';
 // the search box scan looks for any of these on the box label
 const SEARCH_FIELDS = ['imei', 'imei2', 'serial'];
 import ShopPicker from '../ShopPicker';
+import { itemText, logAct } from '../activityLog';
 import { useShop } from '../useShop';
 import { Chevron, G } from '../InvoiceUI';
 import ImportGroup, { TrashIcon } from '../ImportGroup';
@@ -154,6 +155,10 @@ export default function InventoryScreen({ route }) {
              n.category === 'accessory' ? n.subcategory || null : cur.subcategory, pt.purchase_date || cur.purchase_date || null, cur.id]);
         }
       });
+      for (const [uid, pt] of Object.entries(patches)) {
+        const cur = items.find(x => `i${x.id}` === uid);
+        if (cur) await logAct('Stock', `Edited ${itemText({ ...asRow(cur), ...pt, qty: pt.qty != null ? pt.qty : cur.qty })}`);
+      }
       load();
     } catch (e) {
       if (/UNIQUE/i.test(String(e.message))) Alert.alert('Phone already added', 'This IMEI is already added on another phone. IMEI 1 is unique: one phone, one IMEI.');
@@ -162,7 +167,10 @@ export default function InventoryScreen({ route }) {
   };
   const removeOne = async uid => {
     const d = await db();
-    await d.runAsync('DELETE FROM inventory WHERE id=?', [Number(String(uid).slice(1))]);
+    const id = Number(String(uid).slice(1));
+    const cur = items.find(x => x.id === id);
+    await d.runAsync('DELETE FROM inventory WHERE id=?', [id]);
+    await logAct('Stock', `Deleted ${itemText(cur || { name: `item #${id}` })}`);
     load();
   };
 
@@ -240,6 +248,9 @@ export default function InventoryScreen({ route }) {
     const tvInch = cat === 'tv' ? (f.inch.trim() || null) : null;
     const extra = [f.brand.trim() || null, cat === 'tv' ? null : (f.color.trim() || null), isPhone ? (f.ram.trim() || null) : null, Number(f.mrp) || null, formShop.id,
       isPhone ? (f.storage.trim() || null) : null, cat, cat === 'accessory' ? sub : null];
+    // what the log line says about this item
+    const logRow = qty => ({ category: cat, name: f.name.trim(), imei: i1, brand: f.brand.trim(), inch: tvInch, serial: f.serial.trim(),
+      subcategory: cat === 'accessory' ? sub : null, color: f.color.trim(), qty });
     try {
       const pid = ean ? await upsertProduct(d, { ean, model: f.name.trim(), category: cat, subcategory: cat === 'accessory' ? sub : null, brand: f.brand.trim(),
         hsn: f.hsn, gst_rate: f.gst_rate, ram: isPhone ? f.ram.trim() : '', storage: isPhone ? f.storage.trim() : '', color: f.color.trim() }) : null;
@@ -251,6 +262,7 @@ export default function InventoryScreen({ route }) {
         await d.runAsync(
           'UPDATE inventory SET name=?,hsn=?,gst_rate=?,imei=?,imei2=?,serial=?,cost=?,price=?,brand=?,color=?,ram=?,mrp=?,shop_id=?,storage=?,category=?,subcategory=?,qty=?,status=?,purchase_date=?,product_id=?,inch=? WHERE id=?',
           [...base, ...extra, qty, status, pIso, pid, tvInch, editId]);
+        await logAct('Stock', `Edited ${itemText(logRow(qty))}`);
         closeForm(); load();
         Alert.alert('Item updated');
       } else {
@@ -258,6 +270,7 @@ export default function InventoryScreen({ route }) {
         await d.runAsync(
           'INSERT INTO inventory(name,hsn,gst_rate,imei,imei2,serial,cost,price,brand,color,ram,mrp,shop_id,storage,category,subcategory,qty,added_on,purchase_date,product_id,inch) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
           [...base, ...extra, qty, pIso, pIso, pid, tvInch]);
+        await logAct('Stock', `Added ${itemText(logRow(qty))}`);
         // keep the model details for the next unit; IMEIs, serial and prices are entered fresh
         setEanMsg('');
         setF({ ...blank, name: f.name, brand: f.brand, color: f.color, inch: f.inch, ram: f.ram, storage: f.storage, mrp: f.mrp, hsn: f.hsn, gst_rate: f.gst_rate });
