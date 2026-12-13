@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {Alert, Modal, StatusBar, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
+import {Alert, Modal, StatusBar, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions} from 'react-native';
 import {NavigationContainer} from '@react-navigation/native';
 import {createBottomTabNavigator} from '@react-navigation/bottom-tabs';
 import {activeShop, allShops} from './src/db';
@@ -19,9 +19,9 @@ import InvoicePdfScreen from './src/screens/InvoicePdfScreen';
 import TransfersScreen from './src/screens/TransfersScreen';
 import NewTransferScreen from './src/screens/NewTransferScreen';
 import TransferDetailScreen from './src/screens/TransferDetailScreen';
-import {DocIcon, DownloadIcon, PdfIcon, ShareIcon} from './src/Icons';
+import {DownloadIcon, PdfIcon, ShareIcon} from './src/Icons';
 import {downloadInvoicePdf, printInvoice, shareInvoicePdf} from './src/invoice';
-import {MenuButton} from './src/Menu';
+import {Brand, MenuButton} from './src/Menu';
 import {hasSession, isStaff, onSignedOut, restoreMember, signOut, startAutoSync, syncNow} from './src/sync';
 import CloudScreen from './src/screens/CloudScreen';
 import LoginScreen from './src/screens/LoginScreen';
@@ -138,43 +138,25 @@ const invoicePdfOptions = ({navigation, route}) => ({
   headerRight: () => <PdfActions route={route} />,
 });
 
-// Home: dark top bar with the ShopBill name and a round account button (opens Cloud sync / account)
-const HOME_BAR = '#343A40';
-const AccountButton = ({navigation}) => {
-  const [ini, setIni] = useState('');
-  useEffect(() => {
-    activeShop().then(sh => setIni(String(sh?.name || 'S').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join(''))).catch(() => {});
-  }, []);
+// Home draws its own top bar and, on a computer, the menu as a sidebar (Yamuna's design, 2026-12-13; HomeScreen.js)
+const homeOptions = {headerShown: false};
+// New bill (Yamuna's billing design, 2026-12-13): white top bar, ☰, "ShopBill." | "Billing workspace"
+const BillTitle = () => {
+  const {width} = useWindowDimensions();
   return (
-    <TouchableOpacity onPress={() => navigation.navigate('Cloud')} accessibilityLabel="Account" style={st.avatarWrap}>
-      <View style={st.avatar}><Text style={st.avatarText}>{ini || 'S'}</Text></View>
-    </TouchableOpacity>
+    <View style={st.billTitle}>
+      <Brand size={width < 600 ? 23 : 25} />
+      {width >= 600 && <View style={st.billDivider} />}
+      {width >= 600 && <Text style={st.billWork}>Billing workspace</Text>}
+    </View>
   );
 };
-const HomeTitle = () => (
-  <View style={st.brand}>
-    <Text style={st.brandIcon}>🛍️</Text>
-    <Text style={st.brandText}>ShopBill</Text>
-  </View>
-);
-// log icon (Yamuna, 2026-12-13): opens the activity log, which can be shared as a file
-const LogButton = ({navigation}) => (
-  <TouchableOpacity onPress={() => navigation.navigate('ActivityLog')} accessibilityLabel="Activity log" style={st.logBtn}>
-    <DocIcon color="#fff" size={24} />
-    <Text style={st.logText}>Log</Text>
-  </TouchableOpacity>
-);
-const homeOptions = ({navigation, route}) => ({
-  headerStyle: {backgroundColor: HOME_BAR},
-  headerTitle: HomeTitle,
+const billOptions = ({navigation, route}) => ({
+  headerStyle: {backgroundColor: '#FFFFFF', borderBottomWidth: 1, borderBottomColor: '#D8E4E1'},
+  headerShadowVisible: false,
   headerTitleAlign: 'left',
-  headerLeft: () => <MenuButton navigation={navigation} current={route.name} color="#fff" />,
-  headerRight: () => (
-    <View style={st.actions}>
-      <LogButton navigation={navigation} />
-      <AccountButton navigation={navigation} />
-    </View>
-  ),
+  headerTitle: BillTitle,
+  headerLeft: () => <MenuButton navigation={navigation} current={route.name} color="#0A262C" />,
 });
 const logOptions = ({navigation}) => ({
   title: 'Activity log',
@@ -273,7 +255,7 @@ export default function App() {
         <Tab.Screen
           name="Bill"
           component={BillingScreen}
-          options={{title: 'New bill'}}
+          options={billOptions}
         />
         <Tab.Screen
           name="Stock"
@@ -333,6 +315,9 @@ export default function App() {
 }
 
 const st = StyleSheet.create({
+  billTitle: {flexDirection: 'row', alignItems: 'center'},
+  billDivider: {width: 1, height: 25, backgroundColor: '#D8E4E1', marginHorizontal: 18},
+  billWork: {color: '#5B6D6E', fontSize: 13},
   waitPage: {flex: 1, backgroundColor: C.bg, justifyContent: 'center', alignItems: 'center', padding: 16},
   waitCard: {width: '100%', maxWidth: 420, backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: C.line, padding: 18},
   waitTitle: {fontSize: 18, fontWeight: '800', color: '#14213D', marginBottom: 8},
@@ -352,12 +337,4 @@ const st = StyleSheet.create({
   menu: {marginTop: 56, marginRight: 10, backgroundColor: '#fff', borderRadius: 8, elevation: 6, minWidth: 180},
   menuItem: {paddingVertical: 14, paddingHorizontal: 18},
   menuText: {fontSize: 16, color: C.ink},
-  brand: {flexDirection: 'row', alignItems: 'center'},
-  brandIcon: {fontSize: 22, marginRight: 8},
-  brandText: {color: '#fff', fontSize: 22, fontWeight: '800'},
-  logBtn: {alignItems: 'center', paddingHorizontal: 8, paddingVertical: 2},
-  logText: {color: '#fff', fontSize: 10, fontWeight: '700', marginTop: 1},
-  avatarWrap: {paddingHorizontal: 14, paddingVertical: 4},
-  avatar: {width: 38, height: 38, borderRadius: 19, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center'},
-  avatarText: {color: '#1F2937', fontSize: 15, fontWeight: '800'},
 });

@@ -327,15 +327,16 @@ async function inStockReport(d, r, shop) {
 // ---- Items in stock, grouped: Brand -> Model -> stock records ----
 // One section per category (Yamuna, 2026-12-13), each with its own columns. Qty and Stock value right after
 // Brand / Model, so the totals show on a phone without scrolling sideways.
-const SUM_COLS = [{ label: 'Brand / Model' }, { label: 'Qty', num: 1 }, { label: 'Stock value', num: 2 }];
+// columns of a section: Brand / Model, its detail columns, then Qty and Stock value LAST (Yamuna, 2026-12-13: print / Excel)
+const withSums = detail => [{ label: 'Brand / Model' }, ...detail, { label: 'Qty', num: 1 }, { label: 'Stock value', num: 2 }];
 export const STOCK_SECTIONS = [
-  { id: 'phone', label: 'Phones', cols: [...SUM_COLS, { label: 'Colour' }, { label: 'Memory' }, { label: 'RAM' }, { label: 'IMEI 1' }, { label: 'IMEI 2 / Serial No' }],
+  { id: 'phone', label: 'Phones', detail: [{ label: 'Colour' }, { label: 'Memory' }, { label: 'RAM' }, { label: 'IMEI 1' }, { label: 'IMEI 2 / Serial No' }],
     cells: x => [x.color, x.storage, x.ram, x.imei, x.imei2 || x.serial] },
-  { id: 'tv', label: 'TVs', cols: [...SUM_COLS, { label: 'Inch' }, { label: 'Serial No' }],
+  { id: 'tv', label: 'TVs', detail: [{ label: 'Inch' }, { label: 'Serial No' }],
     cells: x => [x.inch ? `${x.inch} Inch` : '', x.serial] },
-  { id: 'accessory', label: 'Accessories', cols: [...SUM_COLS, { label: 'Type' }, { label: 'Colour' }],
+  { id: 'accessory', label: 'Accessories', detail: [{ label: 'Type' }, { label: 'Colour' }],
     cells: x => [x.subcategory, x.color] },
-];
+].map(sec => ({ ...sec, cols: withSums(sec.detail) }));
 const sectionOf = x => (x.category === 'tv' ? 'tv' : x.category === 'accessory' ? 'accessory' : 'phone');
 // the detail cells of one stock record, for its section
 export const stockCells = x => STOCK_SECTIONS.find(s => s.id === sectionOf(x)).cells(x).map(v => String(v || ''));
@@ -362,17 +363,17 @@ export function stockSections(list) {
   return STOCK_SECTIONS.map(sec => {
     const groups = stockGroups(list.filter(x => sectionOf(x) === sec.id));
     const q = groups.reduce((n, g) => n + g.q, 0), v = r2(groups.reduce((n, g) => n + g.v, 0));
-    return { id: sec.id, label: sec.label, cols: sec.cols, groups, q, v, ...groupRowsOf(groups, sec.cols.length - 3),
-      total: [`${sec.label} total`, q, v, ...Array(sec.cols.length - 3).fill('')] };
+    return { id: sec.id, label: sec.label, cols: sec.cols, detail: sec.detail, groups, q, v, ...groupRowsOf(groups, sec.detail.length),
+      total: [`${sec.label} total`, ...Array(sec.detail.length).fill(''), q, v] };
   }).filter(s => s.groups.length);
 }
 export function groupRowsOf(groups, extra = 5) {
   const rows = [], levels = [];
   for (const g of groups) {
-    rows.push([g.brand, g.q, g.v, ...Array(extra).fill('')]); levels.push('brand');
+    rows.push([g.brand, ...Array(extra).fill(''), g.q, g.v]); levels.push('brand');
     for (const m of g.models) {
-      rows.push([m.model, m.q, m.v, ...Array(extra).fill('')]); levels.push('model');
-      for (const x of m.items) { rows.push(['', Number(x.qty) || 0, r2(itemVal(x)), ...stockCells(x)]); levels.push('item'); }
+      rows.push([m.model, ...Array(extra).fill(''), m.q, m.v]); levels.push('model');
+      for (const x of m.items) { rows.push(['', ...stockCells(x), Number(x.qty) || 0, r2(itemVal(x))]); levels.push('item'); }
     }
   }
   return { rows, levels };
@@ -457,7 +458,7 @@ export function reportHtml(rep, shopName) {
   }${t.total ? `<tr class="tot">${t.total.map((v, i) => `<td class="${t.cols[i].num ? 'n' : ''}">${esc(cellText(v, t.cols[i]))}</td>`).join('')}</tr>` : ''}</tbody></table>`;
   // a table split into category sections (Items in stock): one small table per section, then the grand total
   const sectioned = t => `<h3>${esc(t.title)}</h3>${t.sections.map(sec => table({ ...sec, title: '' }).replace('<h3></h3>', `<h4>${esc(sec.label)}</h4>`)).join('')
-    }<table><tbody><tr class="tot"><td>Grand total</td><td class="n">${t.grand.q}</td><td class="n">${esc(`₹ ${money(t.grand.v)}`)}</td></tr></tbody></table>`;
+    }<table><tbody><tr class="tot"><td>Grand total</td>${'<td></td>'.repeat(Math.max(...t.sections.map(x => x.detail.length)))}<td class="n">${t.grand.q}</td><td class="n">${esc(`₹ ${money(t.grand.v)}`)}</td></tr></tbody></table>`;
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(rep.title)}</title><style>
   @page { size: A4; margin: 14mm; } body { font-family: Arial, sans-serif; color: #14213D; font-size: 12px; }
   h1 { font-size: 20px; margin: 0; } .sub { color: #5F6B66; margin: 2px 0 12px; }
@@ -487,7 +488,9 @@ export function reportCsv(rep, shopName) {
         sec.rows.forEach((r, k) => out.push([{ brand: 'Brand', model: 'Model', item: 'Item' }[sec.levels[k]], ...r.map((v, i) => (v === '' ? '' : val(v, sec.cols[i])))]));
         out.push(['Total', ...sec.total.map((v, i) => (v === '' ? '' : val(v, sec.cols[i])))]);
       }
-      out.push([], ['Grand total', '', t.grand.q, t.grand.v]);
+      // under the Qty / Stock value columns of the widest section (they are the last two)
+      const wide = Math.max(...t.sections.map(x => x.cols.length));
+      out.push([], ['Grand total', ...Array(wide - 2).fill(''), t.grand.q, t.grand.v]);
       continue;
     }
     // grouped tables (Items in stock) keep their grouping: a first "Level" column (Brand / Model / Item)

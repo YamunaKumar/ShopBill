@@ -358,7 +358,7 @@ function StockSection({ sec }) {
   const [open, setOpen] = useState(false);
   const [opened, setOpened] = useState({}); // open brand / model rows ('b:Vivo', 'm:Vivo|Vivo Y39')
   const flip = k => setOpened(o => ({ ...o, [k]: !o[k] }));
-  const detail = [...sec.cols.slice(3), { label: 'Qty', num: 1 }, { label: 'Stock value', num: 2 }];
+  const detail = [...sec.detail, { label: 'Qty', num: 1 }, { label: 'Stock value', num: 2 }];
   const dw = c => COL_W[c.label] || 100;
   const main = (label, qn, v, textStyle) => [
     <Text key="l" numberOfLines={2} style={[st.td, { flex: 1 }, textStyle]}>{label}</Text>,
