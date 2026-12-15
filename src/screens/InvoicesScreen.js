@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { db, deleteInvoice } from '../db';
+import { db, deleteInvoice, updateInvoice } from '../db';
 import { currentMember } from '../sync';
 import { TrashIcon } from '../ImportGroup';
 import { money } from '../invoice';
@@ -56,8 +56,30 @@ Its items go back into stock. This cannot be undone.`, [
   ]);
 }
 
-// One customer invoice: number, shop, customer, date, payment mode and the amount. Tap: the invoice details.
-const InvoiceCard = React.memo(({ i, onOpen, onDelete }) => (
+// Trash on one item of a customer invoice in the list (Yamuna, 2026-12-15): Yes/No, then the bill is saved without
+// it (updateInvoice: the item goes back into stock, totals again; number and date stay). The only item of the bill
+// -> delete the whole invoice. Not for staff.
+function askDeleteLine(inv, line, lines, done) {
+  if (lines.length <= 1) return askDeleteInvoice(inv, done);
+  return Alert.alert('Delete item', `Are you sure you want to delete "${line.name}" from invoice ${inv.number}?
+
+It goes back into stock and the invoice total changes.`, [
+    { text: 'No', style: 'cancel' },
+    { text: 'Yes', style: 'destructive', onPress: async () => {
+      try {
+        await updateInvoice(inv.id, { lines: lines.filter(l => l.id !== line.id).map(l => ({ id: l.id, qty: l.qty, price: l.price, gst_rate: l.gst_rate })),
+          interState: !!inv.inter_state });
+        await logAct('Customer invoices', `Edited bill ${inv.number}: deleted item ${line.name}${line.imei ? ` (IMEI ${line.imei})` : ''}`);
+        done && done();
+      } catch (e) { Alert.alert('Could not delete the item', String((e && e.message) || e)); }
+    } },
+  ]);
+}
+
+// One customer invoice: number, shop, customer, date, payment mode and the amount (tap: the invoice details),
+// then its items, each with a red trash (owner).
+const InvoiceCard = React.memo(({ i, lines, onOpen, onDelete, onDeleteLine }) => (
+  <View style={st.cardWrap}>
   <TouchableOpacity onPress={() => onOpen(i)} style={st.card} activeOpacity={0.7}>
     <View style={st.docBox}><DocIcon /></View>
     <View style={{ flex: 1, marginRight: 8 }}>
@@ -73,6 +95,21 @@ const InvoiceCard = React.memo(({ i, onOpen, onDelete }) => (
     ) : null}
     <Text style={st.arrow}>{'›'}</Text>
   </TouchableOpacity>
+  {(lines || []).map(l => (
+    <View key={l.id} style={st.line}>
+      <View style={{ flex: 1, marginRight: 8 }}>
+        <Text style={st.lineName} numberOfLines={1}>{l.name}</Text>
+        <Text style={s.mute} numberOfLines={1}>{[l.imei && `IMEI ${l.imei}`, !l.imei && l.serial && `S/N ${l.serial}`, `Qty ${l.qty}`].filter(Boolean).join(' • ')}</Text>
+      </View>
+      <Text style={st.lineAmt}>{'₹ '}{money((l.price || 0) * (l.qty || 0))}</Text>
+      {onDeleteLine ? (
+        <TouchableOpacity onPress={() => onDeleteLine(i, l, lines)} hitSlop={8} accessibilityLabel={`Delete ${l.name} from this invoice`} style={{ paddingLeft: 10 }}>
+          <TrashIcon color={C.warn} size={18} />
+        </TouchableOpacity>
+      ) : null}
+    </View>
+  ))}
+  </View>
 ));
 
 export default function InvoicesScreen({ navigation, route }) {
@@ -87,15 +124,18 @@ export default function InvoicesScreen({ navigation, route }) {
   const [sort, setSort] = useState('latest');
 
   const [reload, setReload] = useState(0);
+  const [linesOf, setLinesOf] = useState({});   // invoice id -> its items
   const canDelete = currentMember()?.role !== 'staff';
   useFocusEffect(useCallback(() => {
     db().then(d => d.getAllAsync(
-      'SELECT i.id, i.number, i.date, i.total, i.pay_mode, i.shop_id, i.shop_json, c.name AS cname, c.mobile FROM invoices i LEFT JOIN customers c ON c.id=i.customer_id ORDER BY i.id DESC'))
+      'SELECT i.id, i.number, i.date, i.total, i.pay_mode, i.inter_state, i.shop_id, i.shop_json, c.name AS cname, c.mobile FROM invoices i LEFT JOIN customers c ON c.id=i.customer_id ORDER BY i.id DESC'))
       .then(rows => setList(rows.map(r => {
         let sname = '';
         try { sname = JSON.parse(r.shop_json || '{}').name || ''; } catch (e) { /* old row without a shop snapshot */ }
         return { ...r, sname };
       })));
+    db().then(d => d.getAllAsync('SELECT id, invoice_id, name, imei, serial, qty, price, gst_rate FROM invoice_lines ORDER BY id'))
+      .then(rows => { const m = {}; for (const r of rows) (m[r.invoice_id] = m[r.invoice_id] || []).push(r); setLinesOf(m); });
   }, [reload])); // eslint-disable-line react-hooks/exhaustive-deps -- reload: after a delete
 
   // shops seen on invoices (the name printed on the invoice)
@@ -135,14 +175,20 @@ export default function InvoicesScreen({ navigation, route }) {
               </View>
             </View>}
           ListEmptyComponent={<Text style={s.mute}>{list.length ? 'No invoices match.' : 'No customer invoices yet. Create one from New bill.'}</Text>}
-          renderItem={({ item }) => <InvoiceCard i={item} onOpen={open} onDelete={canDelete ? x => askDeleteInvoice(x, () => setReload(n => n + 1)) : null} />} />
+          renderItem={({ item }) => <InvoiceCard i={item} lines={linesOf[item.id]} onOpen={open}
+            onDelete={canDelete ? x => askDeleteInvoice(x, () => setReload(n => n + 1)) : null}
+            onDeleteLine={canDelete ? (x, l, ls) => askDeleteLine(x, l, ls, () => setReload(n => n + 1)) : null} />} />
       )}
     </View>
   );
 }
 
 const st = StyleSheet.create({
-  card: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: G.line, padding: 12, marginBottom: 10, elevation: 1 },
+  cardWrap: { backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: G.line, marginBottom: 10, elevation: 1, overflow: 'hidden' },
+  card: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', padding: 12 },
+  line: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, paddingHorizontal: 12, borderTopWidth: 1, borderTopColor: G.line, backgroundColor: '#FAFCFB' },
+  lineName: { color: G.ink, fontWeight: '700', fontSize: 14 },
+  lineAmt: { color: G.green, fontWeight: '700', fontSize: 13 },
   docBox: { width: 46, height: 46, borderRadius: 8, backgroundColor: G.head, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
   no: { fontSize: 16, fontWeight: '800', color: G.ink },
   shop: { color: G.green, fontSize: 13, marginVertical: 1 },

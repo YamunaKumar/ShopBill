@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { BackHandler, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { db, createPurchase, deletePurchase, findPhoneByImei, findProductByEan, hsnForType, phoneAddedText } from '../db';
+import { db, createPurchase, deletePurchase, deletePurchaseItems, findPhoneByImei, findProductByEan, hsnForType, phoneAddedText } from '../db';
 import { fmtDate, fmtShowDate, parseDate } from '../dt';
 import { money } from '../invoice';
 import { CATEGORIES, DEFAULT_SUB, INCH_OPTIONS, RAM_OPTIONS, STORAGE_OPTIONS, catLabel, guessInch, isUnit, itemTypeOf, validEan } from '../catalog';
@@ -394,6 +394,23 @@ export default function PurchaseScreen() {
         } catch (e) { Alert.alert('Cannot delete', String(e.message)); }
       } },
     ]);
+  // trash on one product of a saved supplier invoice (Yamuna, 2026-12-15): only those units leave the invoice and
+  // stock; the invoice total is worked out again. The only product of the invoice -> delete the whole invoice.
+  const askDeleteSavedItem = (pu, rs) => {
+    const all = savedRows[pu.id] || [];
+    if (rs.length >= all.length) return askDeletePurchase(pu);
+    const units = rs.reduce((n, r) => n + (parseInt(r.qty, 10) || 0), 0);
+    return Alert.alert('Delete item', `Are you sure you want to delete "${rs[0].name}" (${units} ${units === 1 ? 'unit' : 'units'}) from invoice ${pu.invoice_no || '(no number)'}? It is taken out of stock too.`, [
+      { text: 'No', style: 'cancel' },
+      { text: 'Yes', style: 'destructive', onPress: async () => {
+        try {
+          await deletePurchaseItems(pu.id, rs.map(r => Number(String(r.uid).slice(1))));
+          for (const r of rs) await logAct('Supplier invoices', `Deleted item from supplier invoice ${pu.invoice_no || '(no number)'}: ${logItem(r)}`);
+          await load();
+        } catch (e) { Alert.alert('Cannot delete', String(e.message)); }
+      } },
+    ]);
+  };
   // Override Information (phones): { uid: { field: value } } for the phones and details ticked in the popup
   const patchRows = patches => setRows(x => x.map(r => (patches[r.uid] ? { ...r, ...patches[r.uid] } : r)));
 
@@ -537,7 +554,8 @@ export default function PurchaseScreen() {
                         <Text style={{ color: G.ink, fontSize: 22, marginLeft: 4 }}>{'\u203A'}</Text>
                       </TouchableOpacity>
                       {/* the header opens the whole invoice; each product opens its own item popup */}
-                      {groupRows(shownRows[pu.id] || []).map(([k, rs]) => <ItemRow key={k} rs={rs} onPress={() => setListItem({ pid: pu.id, key: k })} />)}
+                      {groupRows(shownRows[pu.id] || []).map(([k, rs]) => <ItemRow key={k} rs={rs} onPress={() => setListItem({ pid: pu.id, key: k })}
+                        onDelete={() => askDeleteSavedItem(pu, rs)} />)}
                     </View>
                   ))}
                   <View style={[pg.grand, { margin: 0, marginTop: 2 }]}>

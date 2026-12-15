@@ -381,6 +381,40 @@ export async function deletePurchase(id) {
   return lines.length;
 }
 
+// Delete some products (purchase lines) from a saved supplier invoice (Yamuna, 2026-12-15): their stock goes and
+// the invoice totals are worked out again from the lines left. Refused when any of it was sold (or partly sold /
+// moved), and when they are all the lines of the invoice (then the whole invoice is deleted with deletePurchase).
+export async function deletePurchaseItems(purchaseId, plIds) {
+  const d = await db();
+  const ids = (plIds || []).map(Number).filter(Boolean);
+  if (!ids.length) throw new Error('No item was chosen.');
+  const ph = ids.map(() => '?').join(',');
+  const lines = await d.getAllAsync(
+    `SELECT pl.id, pl.inventory_id, pl.qty AS bought, i.qty AS left, i.status, COALESCE(i.name, pl.name) AS name,
+       (SELECT COUNT(*) FROM invoice_lines il WHERE il.inventory_id=pl.inventory_id) AS billed
+     FROM purchase_lines pl LEFT JOIN inventory i ON i.id=pl.inventory_id WHERE pl.purchase_id=? AND pl.id IN (${ph})`, [purchaseId, ...ids]);
+  if (!lines.length) throw new Error('These items were not found on the invoice.');
+  const sold = lines.find(l => l.billed > 0 || l.status === 'sold' || (l.left !== null && l.left < l.bought));
+  if (sold) throw new Error(`"${sold.name}" is already sold (or part of it was sold or moved). Sold stock cannot be deleted from the invoice.`);
+  const all = (await d.getFirstAsync('SELECT COUNT(*) AS n FROM purchase_lines WHERE purchase_id=?', [purchaseId])).n;
+  if (lines.length >= all) throw new Error('These are all the items of the invoice. Delete the whole invoice instead.');
+  await d.withTransactionAsync(async () => {
+    for (const l of lines) if (l.inventory_id) await d.runAsync('DELETE FROM inventory WHERE id=?', [l.inventory_id]);
+    await d.runAsync(`DELETE FROM purchase_lines WHERE purchase_id=? AND id IN (${ph})`, [purchaseId, ...ids]);
+    // the totals again, the same way createPurchase works them out (rates include tax)
+    const pu = await d.getFirstAsync('SELECT inter_state FROM purchases WHERE id=?', [purchaseId]);
+    const left = await d.getAllAsync('SELECT qty, rate, disc, gst_rate FROM purchase_lines WHERE purchase_id=?', [purchaseId]);
+    let gross = 0, taxable = 0;
+    for (const l of left) { const net = (l.rate || 0) * (l.qty || 0) - (l.disc || 0); gross += net; taxable += net / (1 + (l.gst_rate || 0) / 100); }
+    const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
+    const total = Math.round(gross), tax = gross - taxable, inter = !!(pu && pu.inter_state);
+    await d.runAsync('UPDATE purchases SET gross=?,taxable=?,cgst=?,sgst=?,igst=?,round_off=?,total=? WHERE id=?',
+      [r2(gross), r2(taxable), inter ? 0 : r2(tax / 2), inter ? 0 : r2(tax / 2), inter ? r2(tax) : 0, r2(total - gross), total, purchaseId]);
+  });
+  kickSync();
+  return lines.length;
+}
+
 // ---- Product master: one row per HSN + barcode (EAN / Article No.): model, brand, manufacturer, category, GST ----
 // By barcode alone (Stock / invoice scan): the most recently added product with that EAN.
 export const findProductByEan = async ean => (await db()).getFirstAsync('SELECT * FROM products WHERE ean=? ORDER BY id DESC', [ean]);

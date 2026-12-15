@@ -17,10 +17,13 @@ const CODES = {
   'shield-check': 0xf52f, person: 0xf4e1, wallet2: 0xf615, pencil: 0xf4cb, search: 0xf52a,
 };
 
-export default function FontIcon({ name, size = 20, color = '#122927', style }) {
+// center: the icon in a box exactly its size (each glyph sits in the middle of its 1 em square, and the font's
+// line is exactly 1 em), so it is in the exact middle of a round badge or button (2026-12-15).
+export default function FontIcon({ name, size = 20, color = '#122927', style, center }) {
+  const box = center ? { width: size, height: size, lineHeight: size, textAlignVertical: 'center' } : { lineHeight: size * 1.15 };
   return (
     <Text accessible={false} importantForAccessibility="no" allowFontScaling={false}
-      style={[{ fontFamily: 'ShopBillIcons', fontSize: size, lineHeight: size * 1.15, color, includeFontPadding: false, textAlign: 'center' }, style]}>
+      style={[{ fontFamily: 'ShopBillIcons', fontSize: size, color, includeFontPadding: false, textAlign: 'center' }, box, style]}>
       {String.fromCharCode(CODES[name] || 0x20)}
     </Text>
   );
