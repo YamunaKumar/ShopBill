@@ -7,7 +7,7 @@ import Scanner from './Scanner';
 import OcrScanner from './OcrScanner';
 import { fmtDate, parseDate } from './dt';
 import SubcatChips from './SubcatChips';
-import { Btn, Card, Chip, DateTimeField, Field, cleanAmount, s, C } from './ui';
+import { Btn, Card, Chip, DateTimeField, Field, cleanAmount, s, C, titleCase } from './ui';
 
 // One product of the supplier invoice (same description + EAN on the PDF), opened from the item list and shown as ONE
 // item card:
@@ -239,13 +239,13 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
                   )}
                   {accLike && (
                     <View>
-                      <Text style={s.label}>Accessory type {!info.subcategory && <Text style={{ color: C.warn }}>* choose one</Text>}</Text>
+                      <Text style={s.label}>Accessory Type {!info.subcategory && <Text style={{ color: C.warn }}>* choose one</Text>}</Text>
                       <SubcatChips value={info.subcategory} onSelect={setI('subcategory')} />
                     </View>
                   )}
                   {!phone && !tv && !accLike && (
                     <View>
-                      <Text style={s.label}>HSN (from the invoice)</Text>
+                      <Text style={s.label}>HSN (From The Invoice)</Text>
                       <Text style={[s.input, st.box, st.fixed, { marginBottom: 6 }]}>{str(first.hsn) || '-'}</Text>
                     </View>
                   )}
@@ -272,7 +272,7 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
                 <View style={st.grid}>
                   {cells.map(([k, v], i) => (
                     <View key={k} style={[st.cell, i % 2 === 0 && st.cellLeft, i >= cells.length - (cells.length % 2 || 2) && { borderBottomWidth: 0 }]}>
-                      <Text style={st.cellLabel}>{k}</Text>
+                      <Text style={st.cellLabel}>{titleCase(k)}</Text>
                       <Text style={st.cellValue}>{v || '-'}</Text>
                     </View>
                   ))}
@@ -292,13 +292,13 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
                       : <Text style={[s.input, st.box]}>{qty}</Text>}
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={st.label}>Purchased Price (per unit)</Text>
+                    <Text style={st.label}>Purchased Price (Per Unit)</Text>
                     <Text style={[s.input, st.box, st.fixed]}>{rupees(first.rate)}</Text>
                   </View>
                 </View>
                 <View style={[s.row, { marginTop: 12, alignItems: 'flex-end' }]}>
                   <View style={{ flex: 1, marginRight: 10 }}>
-                    <Text style={st.label}>Selling Price (per unit) {!readOnly && <Text style={{ color: C.warn }}>*</Text>}</Text>
+                    <Text style={st.label}>Selling Price (Per Unit) {!readOnly && <Text style={{ color: C.warn }}>*</Text>}</Text>
                     {readOnly ? <Text style={[s.input, st.box, st.fixed]}>{rupees(sell)}</Text> : <View style={[s.input, st.box, { flexDirection: 'row', alignItems: 'center', paddingVertical: 0 }]}>
                       <Text style={{ color: C.ink, fontSize: 15, marginRight: 6 }}>{'₹'}</Text>
                       <TextInput style={{ flex: 1, fontSize: 15, color: C.ink, paddingVertical: 8 }} value={sell} keyboardType="decimal-pad"
@@ -379,7 +379,7 @@ function Section({ title, startOpen, small, children }) {
     <View style={[st.section, small && { marginHorizontal: 0, marginTop: 0 }]}>
       <TouchableOpacity onPress={() => setOn(x => !x)} style={[st.secHead, small && st.secHeadSmall]}>
         <View style={st.arrowBox}><Chevron up={on} /></View>
-        <Text style={[st.secTitle, small && { fontSize: 15 }]}>{title}</Text>
+        <Text style={[st.secTitle, small && { fontSize: 15 }]}>{titleCase(title)}</Text>
       </TouchableOpacity>
       {on && children}
     </View>

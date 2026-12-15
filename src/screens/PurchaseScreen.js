@@ -15,7 +15,7 @@ import { pickPdf, readInvoiceRows, parseInvoiceRows } from '../pdfImport';
 import { itemText as logItem, logAct } from '../activityLog';
 import { useShop } from '../useShop';
 import { isStaff } from '../sync';
-import { Btn, Chip, DateTimeField, ClearX, Dropdown, Field, ScanIconButton, Segmented, cleanAmount, s, C } from '../ui';
+import { Btn, Chip, DateTimeField, ClearX, Dropdown, Field, ScanIconButton, Segmented, cleanAmount, s, C, titleCase } from '../ui';
 
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/;
 const blankLine = { ean: '', category: 'phone', subcategory: DEFAULT_SUB, name: '', brand: '', color: '', storage: '', ram: '', inch: '', imei: '', imei2: '', serial: '',
@@ -621,7 +621,7 @@ export default function PurchaseScreen() {
         {isPhone && <Btn title="Scan box label (auto-fill)" kind="ghost" onPress={() => setOcr('all')} style={{ marginBottom: 10 }} />}
         {ln.category === 'accessory' && (
           <View>
-            <Text style={s.label}>Accessory type</Text>
+            <Text style={s.label}>Accessory Type</Text>
             <SubcatChips value={ln.subcategory} onSelect={x => { setL('subcategory')(x); applyType('accessory', x); }} />
           </View>
         )}
@@ -701,7 +701,7 @@ export default function PurchaseScreen() {
           <TouchableOpacity onPress={() => closeEntry()} hitSlop={10} style={{ paddingRight: 12, paddingVertical: 4 }} accessibilityLabel="Back to the invoice">
             <Text style={pg.entryX}>{'←'}</Text>
           </TouchableOpacity>
-          <Text style={pg.entryTitle}>Add items by hand</Text>
+          <Text style={pg.entryTitle}>Add Items By Hand</Text>
         </View>
         <GSection title={`Items added (${added.length})`}>
           {added.length ? added.map(([g, rs]) => (
@@ -833,7 +833,7 @@ export default function PurchaseScreen() {
           {[['Total Products', String(groups.length)], ['Total Units', String(totalUnits)],
             ['Taxable Value', `\u20B9 ${money(sum.taxable)}`], [sum.inter ? 'Total IGST' : 'Total GST', `\u20B9 ${money(sum.tax)}`]].map(([k, v], i) => (
             <View key={k} style={[pg.sumCell, i % 2 === 1 && { borderLeftWidth: 1, borderColor: G.line }]}>
-              <Text style={pg.boxLabel}>{k}</Text>
+              <Text style={pg.boxLabel}>{titleCase(k)}</Text>
               <Text style={[pg.boxValue, { fontSize: 16 }]}>{v}</Text>
             </View>
           ))}

@@ -7,7 +7,7 @@ export const C = { ink: '#16212B', bg: '#F1F3F2', card: '#FFFFFF', line: '#D5DAD
 
 export const Field = ({ label, style, ...p }) => (
   <View style={[{ marginBottom: 10 }, style]}>
-    <Text style={s.label}>{label}</Text>
+    <Text style={s.label}>{titleCase(label)}</Text>
     <TextInput style={s.input} placeholderTextColor="#9AA5A0" {...p} />
   </View>
 );
@@ -17,7 +17,7 @@ export function DateTimeField({ label, value, onChange, style, dateOnly }) {
   const [open, setOpen] = useState(false);
   return (
     <View style={[{ marginBottom: 10 }, style]}>
-      <Text style={s.label}>{label}</Text>
+      <Text style={s.label}>{titleCase(label)}</Text>
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
         <TextInput style={[s.input, { flex: 1, minWidth: 0, marginRight: 8 }]} value={value} onChangeText={onChange} placeholder={dateOnly ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm'} placeholderTextColor="#9AA5A0" />
         <TouchableOpacity onPress={() => setOpen(true)} accessibilityLabel="Open the calendar" style={{ paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: C.btn, borderRadius: 6 }}>
@@ -77,7 +77,7 @@ export function Dropdown({ label, value, options, onSelect, inline }) {
   };
   return (
     <View style={inline ? { alignSelf: 'flex-end' } : { marginBottom: 10 }}>
-      {!!label && <Text style={s.label}>{label}</Text>}
+      {!!label && <Text style={s.label}>{titleCase(label)}</Text>}
       <TouchableOpacity ref={box} onPress={tapBox}
         style={[s.input, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, inline && { paddingVertical: 6 }]}>
         <Text style={[{ color: C.ink, fontSize: 15 }, !inline && { flex: 1 }]} numberOfLines={1}>{sel ? sel.label : 'Select'}</Text>
@@ -145,6 +145,8 @@ export const ScanIconButton = ({ onPress }) => (
     </View>
   </TouchableOpacity>
 );
+// Headers: first letter of every word in capitals (Yamuna, 2026-12-15). Only lower-case first letters change, so GST, IMEI, iPhone stay.
+export const titleCase = t => (typeof t === 'string' ? t.replace(/(^|[\s(\/])([a-z])/g, (m, p, c) => p + c.toUpperCase()) : t);
 export const Card = ({ children, style }) => <View style={[s.card, style]}>{children}</View>;
 export const H = ({ children }) => <Text style={s.h}>{children}</Text>;
 

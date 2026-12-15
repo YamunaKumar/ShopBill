@@ -6,7 +6,7 @@ import { fmtInput, fmtShow, parseInput } from '../dt';
 import { catLabel, isUnitItem } from '../catalog';
 import { G } from '../InvoiceUI';
 import { useShop } from '../useShop';
-import { Btn, Chip, DateTimeField, Dropdown, s, C, SearchBox } from '../ui';
+import { Btn, Chip, DateTimeField, Dropdown, s, C, SearchBox, titleCase } from '../ui';
 import { logAct } from '../activityLog';
 
 // New stock transfer in three steps, then the result:
@@ -174,7 +174,7 @@ export default function NewTransferScreen({ navigation, route }) {
         <View style={st.box}>
           {[['From shop', done.from], ['To shop', done.to], ['Total products', String(done.products)], ['Total quantity', `${done.units} unit(s)`],
             ['Transfer date', fmtShow(done.date)], ['Status', 'Completed']].map(([k, v]) => (
-            <View key={k} style={[st.kv, k === 'Status' && { borderBottomWidth: 0 }]}><Text style={st.k}>{k}</Text><Text style={[st.v, k === 'Status' && { color: G.green }]}>{v}</Text></View>
+            <View key={k} style={[st.kv, k === 'Status' && { borderBottomWidth: 0 }]}><Text style={st.k}>{titleCase(k)}</Text><Text style={[st.v, k === 'Status' && { color: G.green }]}>{v}</Text></View>
           ))}
         </View>
         <Btn title="View Transfer Details" onPress={() => navigation.navigate('TransferDetail', { id: done.id, number: done.number })} style={{ marginBottom: 10 }} />
@@ -250,12 +250,12 @@ export default function NewTransferScreen({ navigation, route }) {
       {step === 3 && (
         <ScrollView keyboardShouldPersistTaps="handled">
           <View style={st.box}>
-            <View style={st.kv}><Text style={st.k}>From shop</Text><Text style={st.v}>{shopName(from)}</Text></View>
-            <View style={st.kv}><Text style={st.k}>To shop</Text><Text style={st.v}>{shopName(to)}</Text></View>
-            <View style={[st.kv, { borderBottomWidth: 0 }]}><Text style={st.k}>Transfer date</Text><Text style={st.v}>{fmtShow(parseInput(date))}</Text></View>
+            <View style={st.kv}><Text style={st.k}>From Shop</Text><Text style={st.v}>{shopName(from)}</Text></View>
+            <View style={st.kv}><Text style={st.k}>To Shop</Text><Text style={st.v}>{shopName(to)}</Text></View>
+            <View style={[st.kv, { borderBottomWidth: 0 }]}><Text style={st.k}>Transfer Date</Text><Text style={st.v}>{fmtShow(parseInput(date))}</Text></View>
           </View>
           <View style={st.table}>
-            <View style={st.thead}><Text style={[st.th, { flex: 1 }]}>Transfer items ({chosen.length})</Text><Text style={st.th}>Qty</Text></View>
+            <View style={st.thead}><Text style={[st.th, { flex: 1 }]}>Transfer Items ({chosen.length})</Text><Text style={st.th}>Qty</Text></View>
             {chosen.map(g => (
               <View key={g.key} style={st.tr}>
                 <View style={{ flex: 1, paddingRight: 8 }}>
@@ -267,9 +267,9 @@ export default function NewTransferScreen({ navigation, route }) {
                 <Text style={st.qtyR}>{chosenOf(g)}</Text>
               </View>
             ))}
-            <View style={st.total}><Text style={[st.totalT, { flex: 1 }]}>Total quantity</Text><Text style={st.totalT}>{units}</Text></View>
+            <View style={st.total}><Text style={[st.totalT, { flex: 1 }]}>Total Quantity</Text><Text style={st.totalT}>{units}</Text></View>
           </View>
-          <Text style={s.label}>Remarks (optional)</Text>
+          <Text style={s.label}>Remarks (Optional)</Text>
           <TextInput style={[s.input, { minHeight: 70, textAlignVertical: 'top' }]} multiline value={remarks} onChangeText={setRemarks}
             placeholder="e.g. Balancing stock between shops" placeholderTextColor="#8A9692" />
           <View style={[s.row, { marginTop: 14 }]}>

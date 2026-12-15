@@ -5,7 +5,7 @@ import { db, reverseTransfer } from '../db';
 import { fmtShow } from '../dt';
 import { catLabel } from '../catalog';
 import { G } from '../InvoiceUI';
-import { Btn, s } from '../ui';
+import { Btn, s, titleCase } from '../ui';
 import { statusBadge } from './TransfersScreen';
 import { logAct } from '../activityLog';
 
@@ -64,7 +64,7 @@ export default function TransferDetailScreen({ route, navigation }) {
       <View style={st.box}>
         {[['From shop', t.from_name], ['To shop', t.to_name], ['Transfer date', fmtShow(t.transfer_date)], ['Remarks', t.remarks || '-'],
           ...(t.rev_of ? [['Reverses', t.rev_of]] : []), ...(t.rev_by ? [['Reversed by', t.rev_by]] : [])].map(([k, v], i, a) => (
-          <View key={k} style={[st.kv, i === a.length - 1 && { borderBottomWidth: 0 }]}><Text style={st.k}>{k}</Text><Text style={st.v}>{v || '-'}</Text></View>
+          <View key={k} style={[st.kv, i === a.length - 1 && { borderBottomWidth: 0 }]}><Text style={st.k}>{titleCase(k)}</Text><Text style={st.v}>{v || '-'}</Text></View>
         ))}
       </View>
       <View style={st.table}>
@@ -80,7 +80,7 @@ export default function TransferDetailScreen({ route, navigation }) {
             <Text style={st.qty}>{l.qty}</Text>
           </View>
         ))}
-        <View style={st.total}><Text style={[st.totalT, { flex: 1 }]}>Total quantity</Text><Text style={st.totalT}>{units}</Text></View>
+        <View style={st.total}><Text style={[st.totalT, { flex: 1 }]}>Total Quantity</Text><Text style={st.totalT}>{units}</Text></View>
       </View>
       {t.status === 'completed' && !t.reverses_id && !t.shop_gone && (
         <Btn title={busy ? 'Reversing...' : 'Reverse transfer'} kind="ghost" disabled={busy} onPress={reverse} />

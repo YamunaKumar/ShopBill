@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Alert, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { TrashIcon } from './ImportGroup';
 import { db } from './db';
-import { Btn, cleanAmount, s, C } from './ui';
+import { Btn, cleanAmount, s, C, titleCase } from './ui';
 
 // "Scanned product details": the review list after a box-label scan. Shared by the phone (src/OcrScanner.js) and
 // the browser (src/OcrScanner.web.js) so both look and work the same (Yamuna, 2026-12-13).
@@ -47,7 +47,7 @@ export default function ScanReview({ res, setRes, main, limited, anyOne, noEdit,
     return (
       <View key={k} style={st.row}>
         <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 38 }}>
-          <Text style={st.label}>{label}</Text>
+          <Text style={st.label}>{titleCase(label)}</Text>
           {editKey === k ? (
             <TextInput value={v} autoFocus onChangeText={setVal(k)} onSubmitEditing={() => setEditKey(null)} onBlur={() => setEditKey(null)}
               keyboardType={k === 'imei' || k === 'imei2' || k === 'mrp' ? 'numeric' : 'default'} style={[s.input, { flex: 1, paddingVertical: 4, marginVertical: 3 }]} />

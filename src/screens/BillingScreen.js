@@ -8,7 +8,7 @@ import { useShop } from '../useShop';
 import { catLabel, isUnit, isUnitItem } from '../catalog';
 import { TrashIcon } from '../ImportGroup';
 import ItemInfo from '../ItemInfo';
-import { ClearX, cleanAmount, C } from '../ui';
+import { ClearX, cleanAmount, C, titleCase } from '../ui';
 import { logAct } from '../activityLog';
 import FontIcon from '../FontIcon';
 import { kvGet, kvSet } from '../syncCore';
@@ -20,6 +20,7 @@ import { kvGet, kvSet } from '../syncCore';
 // qty (accessories) and selling price per line, one GST % for the bill and CGST+SGST / IGST (✎ on Bill summary).
 const B = {
   canvas: '#F2F9F7', surface: '#FFFFFF', ink: '#0A262C', muted: '#5B6D6E', line: '#D8E4E1',
+  headA: '#0A8F78', headB: '#00735E',   // Bill summary header (teal, lighter than the old navy)
   primary: '#00735E', primaryDark: '#00433F', soft: '#DBF6ED', navy: '#052834', onDark: '#F6FBF9',
 };
 const web = Platform.OS === 'web';
@@ -201,7 +202,7 @@ export default function BillingScreen() {
       {!phone && (width > 1050 || width <= 800) && (
         <View style={[st.head, { padding: 0, flex: 1 }]}>
           <SectionIcon name="shop" />
-          <View><Text style={st.kicker}>BILLING FROM</Text><Text style={st.h2}>Shop details</Text></View>
+          <View><Text style={st.kicker}>BILLING FROM</Text><Text style={st.h2}>Shop Details</Text></View>
         </View>
       )}
       <View style={{ flex: width > 1050 || (width <= 800 && !phone) ? 0.9 : undefined, minWidth: phone ? undefined : 230 }}>
@@ -214,7 +215,7 @@ export default function BillingScreen() {
     <View style={st.card}>
       <View style={st.head}>
         <SectionIcon name="person" />
-        <View><Text style={st.kicker}>STEP 01</Text><Text style={st.h2}>Buyer details</Text></View>
+        <View><Text style={st.kicker}>STEP 01</Text><Text style={st.h2}>Buyer Details</Text></View>
         <Text style={st.meta}>Required *</Text>
       </View>
       <View style={[st.body, !phone && st.grid2]}>
@@ -297,7 +298,7 @@ export default function BillingScreen() {
               ) : <View style={st.qtyOne}><Text style={st.mute}>Qty 1</Text></View>}
               <View style={{ flex: 1 }} />
               <View>
-                <Text style={[st.mute, { fontSize: 11, textAlign: 'right', marginBottom: 3 }]}>Selling price (incl. GST)</Text>
+                <Text style={[st.mute, { fontSize: 11, textAlign: 'right', marginBottom: 3 }]}>Selling Price (Incl. GST)</Text>
                 <View style={[st.group, { height: 40, width: 140 }]}>
                   <Text style={[st.prefix, { paddingHorizontal: 10 }]}>₹</Text>
                   <TextInput style={[st.groupInput, { textAlign: 'right' }]} keyboardType="decimal-pad" defaultValue={String(l.price)}
@@ -326,7 +327,7 @@ export default function BillingScreen() {
     <View style={st.card}>
       <View style={st.head}>
         <SectionIcon name="wallet2" />
-        <View><Text style={st.kicker}>STEP 03</Text><Text style={st.h2}>Payment method</Text></View>
+        <View><Text style={st.kicker}>STEP 03</Text><Text style={st.h2}>Payment Method</Text></View>
       </View>
       <View style={[st.body, st.payGrid, { gap: phone ? 7 : 10 }]}>
         {PAYMENTS.map(([name, icon]) => {
@@ -346,30 +347,36 @@ export default function BillingScreen() {
 
   const summary = (
     <View style={[st.summary, twoCol && { width: sumW }, web && twoCol && { position: 'sticky', top: 24 }]}>
-      <View style={[st.sumHead, web && { backgroundImage: `linear-gradient(135deg, ${B.navy}, ${B.primaryDark})` }]}>
+      <View style={[st.sumHead, web && { backgroundImage: `linear-gradient(135deg, ${B.headA}, ${B.headB})` }]}>
         <View style={{ flex: 1 }}>
           <Text style={st.sumKicker}>OVERVIEW</Text>
-          <Text style={st.sumTitle}>Bill summary</Text>
+          <Text style={st.sumTitle}>Bill Summary</Text>
         </View>
         {/* ✎: the GST type and the one GST % of this bill */}
-        <TouchableOpacity onPress={() => setEditTot(x => !x)} hitSlop={10} accessibilityLabel="Edit GST" style={st.sumEdit}>
-          {editTot ? <TickMark size={14} color={B.onDark} thick={2.2} /> : <FontIcon name="pencil" size={17} color={B.onDark} />}
+        <Wiggle on={editTot} slow>
+        <TouchableOpacity onPress={() => setEditTot(x => !x)} hitSlop={10} accessibilityLabel="Edit GST" style={[st.sumEdit, editTot && st.sumEditOn]}>
+          {editTot ? <TickMark size={14} color={B.headB} thick={2.4} /> : <FontIcon name="pencil" size={17} color={B.onDark} />}
         </TouchableOpacity>
+        </Wiggle>
         <FontIcon name="receipt" size={25} color={B.onDark} style={{ opacity: 0.85, marginLeft: 12 }} />
       </View>
       <View style={[st.sumBody, phone && { padding: 17 }]}>
         <View style={st.sumShop}>
           <FontIcon name="shop" size={15} color={B.primary} />
-          <Text style={st.sumShopT} numberOfLines={1}>{shop.name}</Text>
+          {/* the shop and, under it, its GSTIN (Yamuna, 2026-12-15) */}
+          <View style={{ flex: 1, marginLeft: 7 }}>
+            <Text style={[st.sumShopT, { marginLeft: 0 }]} numberOfLines={1}>{shop.name}</Text>
+            <Text style={[st.sumGstin, !shop.gstin && { color: C.warn }]} numberOfLines={1}>{shop.gstin ? `GSTIN ${shop.gstin}` : 'GSTIN not set'}</Text>
+          </View>
         </View>
         {editTot && (
           <View style={st.gstEdit}>
-            <Text style={st.gstLabel}>GST type</Text>
+            <Text style={st.gstLabel}>GST Type</Text>
             <View style={st.pills}>
               <Pill text="CGST + SGST (same state)" on={!inter} onPress={() => setInter(false)} />
               <Pill text="IGST (other state)" on={inter} onPress={() => setInter(true)} />
             </View>
-            <Text style={[st.gstLabel, { marginTop: 10 }]}>Common GST % (sets every item)</Text>
+            <Text style={[st.gstLabel, { marginTop: 10 }]}>Common GST % (Sets Every Item)</Text>
             <GstPicker value={oneRate ?? billGst} onChange={setCommonGst} {...gstProps} />
           </View>
         )}
@@ -377,25 +384,26 @@ export default function BillingScreen() {
         {!!totals.lines.length && (
           <View style={st.itemTax}>
             {totals.lines.map((l, i) => (
-              <View key={i} style={[st.itemTaxRow, i > 0 && { borderTopWidth: 1, borderTopColor: B.line }]}>
+              <React.Fragment key={i}>
+              {i > 0 && <View style={st.itemSep} />}
+              {/* the item whose GST is being changed: a highlighted border that pulses; tap its GST button again to keep the % */}
+              <EditGlow on={gstOpen === i} still={phone} style={st.itemTaxRow}>
                 <View style={[st.row, { marginBottom: 2 }]}>
                   <Text style={[st.itemTaxName, { flex: 1, marginBottom: 0 }]} numberOfLines={1}>{l.name}{l.qty > 1 ? `  × ${l.qty}` : ''}</Text>
                   {/* this item's GST %: tap to change it for this item only */}
-                  <TouchableOpacity onPress={() => setGstOpen(o => (o === i ? null : i))} hitSlop={8} style={[st.itemGst, gstOpen === i && st.pillOn]}
+                  {/* while this item is being edited its GST button wiggles gently (tap it again to keep the %) */}
+                  <Wiggle on={gstOpen === i} slow>
+                  <TouchableOpacity onPress={() => setGstOpen(o => (o === i ? null : i))} hitSlop={8} style={[st.itemGst, gstOpen === i && st.itemGstOn]}
                     accessibilityLabel={`GST ${l.gst_rate} percent for ${l.name}, change`}>
-                    <Text style={st.itemGstT}>GST {l.gst_rate}%</Text>
-                    {gstOpen !== i && <FontIcon name="pencil" size={12} color={B.primaryDark} style={{ marginLeft: 6 }} />}
+                    <Text style={[st.itemGstT, gstOpen === i && { color: '#FFFFFF' }]}>GST {l.gst_rate}%</Text>
+                    {gstOpen === i ? <View style={{ marginLeft: 8, width: 12, alignItems: 'center' }}><TickMark size={11} color="#FFFFFF" /></View>
+                      : <FontIcon name="pencil" size={12} color={B.primaryDark} style={{ marginLeft: 6 }} />}
                   </TouchableOpacity>
-                  {/* while this item's GST is open: a red x closes it (the chosen % stays) */}
-                  {gstOpen === i && (
-                    <TouchableOpacity onPress={() => setGstOpen(null)} hitSlop={10} style={{ marginLeft: 10 }} accessibilityLabel="Close GST edit">
-                      <FontIcon name="x" size={24} color={C.warn} />
-                    </TouchableOpacity>
-                  )}
+                  </Wiggle>
                 </View>
                 {gstOpen === i && (
                   <View style={{ paddingVertical: 8 }}>
-                    <Text style={[st.gstLabel, { fontSize: 11 }]}>GST % for this item</Text>
+                    <Text style={[st.gstLabel, { fontSize: 11 }]}>GST % For This Item</Text>
                     <GstPicker value={l.gst_rate} onChange={g => setLineGst(i, g)} {...gstProps} />
                   </View>
                 )}
@@ -405,7 +413,8 @@ export default function BillingScreen() {
                   <ItemTax k={`SGST ${r2(l.gst_rate / 2)}%`} v={split[i].sg} />
                 </>)}
                 <ItemTax k="Price with GST" v={l.net} strong />
-              </View>
+              </EditGlow>
+              </React.Fragment>
             ))}
           </View>
         )}
@@ -456,10 +465,6 @@ export default function BillingScreen() {
                 <Text style={st.eyebrow}>FAST. ACCURATE. PROFESSIONAL.</Text>
                 <Text style={st.headingCopy}>Everything you need for a clean, GST-ready invoice.</Text>
               </View>
-              <View style={st.draft}>
-                <FontIcon name="file-earmark-text" size={17} color={B.primary} />
-                <Text style={st.draftT}>Draft bill</Text>
-              </View>
             </View>
           )}
           <View style={twoCol ? { flexDirection: 'row', alignItems: 'flex-start', gap: width > 1050 ? 24 : 18 } : null}>
@@ -488,7 +493,7 @@ export default function BillingScreen() {
           { transform: [{ translateY: saveIn.interpolate({ inputRange: [0, 1], outputRange: [110, 0] }) }] }]}>
           {/* the total takes the room left, Save keeps its full size (never pushed off the screen) */}
           <View style={{ flex: 1, minWidth: 0, marginRight: 12 }}>
-            <Text style={st.mobileK} numberOfLines={1}>Total incl. GST</Text>
+            <Text style={st.mobileK} numberOfLines={1}>Total Incl. GST</Text>
             <Text style={st.mobileV} numberOfLines={1}>₹{money(totals.total)}</Text>
           </View>
           {/* fixed width: inside the animated bar Android otherwise stretched Save over the whole row */}
@@ -518,14 +523,14 @@ const SectionIcon = ({ name }) => (
 );
 const Label = ({ text, req, small }) => (
   <View style={st.labelRow}>
-    <Text style={st.label}>{text}</Text>
+    <Text style={st.label}>{titleCase(text)}</Text>
     {req && <Text style={[st.label, { color: B.primary, marginLeft: 4 }]}>*</Text>}
-    {small && <Text style={st.labelSmall}>{small}</Text>}
+    {small && <Text style={st.labelSmall}>{titleCase(small)}</Text>}
   </View>
 );
 const SumLine = ({ k, pct, v, sign }) => (
   <View style={st.sumLine}>
-    <Text style={st.sumK}>{k}{pct !== undefined && <Text style={st.sumPct}>  {pct}%</Text>}</Text>
+    <Text style={st.sumK}>{titleCase(k)}{pct !== undefined && <Text style={st.sumPct}>  {pct}%</Text>}</Text>
     <Text style={st.sumV}>{v < 0 ? '−' : sign && v > 0 ? '+' : ''}₹{money(Math.abs(v))}</Text>
   </View>
 );
@@ -541,20 +546,43 @@ const CrossMark = ({ size, color, thick = 2 }) => (
     ))}
   </View>
 );
-const ND = Platform.OS !== 'web';   // native driver for the wiggle on the phone
-// A chip that wiggles while the list is being edited (long press)
-function Wiggle({ on, children }) {
+const ND = Platform.OS !== 'web';
+// A block with a highlighted border that pulses while it is being edited (on); off = no border, no animation.
+// The border is always there (clear when off) so nothing moves when it turns on.
+// still: the border stays lit without pulsing (phone screens, Yamuna 2026-12-15)
+function EditGlow({ on, still, style, children }) {
   const a = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    if (!on) { a.setValue(0); return undefined; }
+    if (!on) { a.stopAnimation(); a.setValue(0); return undefined; }
+    if (still) { a.stopAnimation(); a.setValue(1); return undefined; }
     const loop = Animated.loop(Animated.sequence([
-      Animated.timing(a, { toValue: 1, duration: 90, useNativeDriver: ND }),
-      Animated.timing(a, { toValue: -1, duration: 180, useNativeDriver: ND }),
-      Animated.timing(a, { toValue: 0, duration: 90, useNativeDriver: ND }),
+      Animated.timing(a, { toValue: 1, duration: 700, easing: Easing.inOut(Easing.quad), useNativeDriver: false }),
+      Animated.timing(a, { toValue: 0.25, duration: 700, easing: Easing.inOut(Easing.quad), useNativeDriver: false }),
     ]));
     loop.start();
     return () => loop.stop();
-  }, [on, a]);
+  }, [on, still, a]);
+  const borderColor = !on ? 'transparent' : still ? B.headA
+    : a.interpolate({ inputRange: [0, 1], outputRange: ['rgba(0,115,94,0.25)', 'rgba(0,115,94,1)'] });
+  return <Animated.View style={[st.glow, style, { borderColor }, on && { backgroundColor: '#F3FBF8' }]}>{children}</Animated.View>;
+}   // native driver for the wiggle on the phone
+// A chip that wiggles while the list is being edited (long press)
+// slow: the gentle wiggle of the selected chip (Yamuna, 2026-12-15), with a short rest between wiggles
+function Wiggle({ on, slow, children }) {
+  const a = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    // off: ease back to straight (a plain setValue could leave a native-driven chip tilted where the loop stopped)
+    if (!on) { Animated.timing(a, { toValue: 0, duration: 80, useNativeDriver: ND }).start(); return undefined; }
+    const t = slow ? 2 : 1;
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(a, { toValue: 1, duration: 90 * t, useNativeDriver: ND }),
+      Animated.timing(a, { toValue: -1, duration: 180 * t, useNativeDriver: ND }),
+      Animated.timing(a, { toValue: 0, duration: 90 * t, useNativeDriver: ND }),
+      ...(slow ? [Animated.delay(500)] : []),
+    ]));
+    loop.start();
+    return () => loop.stop();
+  }, [on, slow, a]);
   const rotate = a.interpolate({ inputRange: [-1, 1], outputRange: ['-4deg', '4deg'] });
   return <Animated.View style={{ transform: [{ rotate }] }}>{children}</Animated.View>;
 }
@@ -604,7 +632,7 @@ function GstPicker({ value, onChange, list, onAdd, onRemove }) {
 }
 const ItemTax = ({ k, v, strong }) => (
   <View style={st.itemTaxLine}>
-    <Text style={[st.itemTaxK, strong && { color: B.ink, fontWeight: '700' }]}>{k}</Text>
+    <Text style={[st.itemTaxK, strong && { color: B.ink, fontWeight: '700' }]}>{titleCase(k)}</Text>
     <Text style={[st.itemTaxV, strong && { color: B.primaryDark }]}>₹{money(v)}</Text>
   </View>
 );
@@ -671,9 +699,10 @@ const st = StyleSheet.create({
   payT: { color: B.muted, fontSize: 13, fontWeight: '600' },
   payCheck: { position: 'absolute', top: 6, right: 6, width: 18, height: 18, borderRadius: 9, backgroundColor: B.primary, alignItems: 'center', justifyContent: 'center' },
   summary: { backgroundColor: B.surface, borderWidth: 1, borderColor: B.line, borderRadius: 16, overflow: 'hidden', ...shadow, shadowOpacity: 0.09 },
-  sumHead: { flexDirection: 'row', alignItems: 'center', padding: 21, backgroundColor: B.navy },
+  sumHead: { flexDirection: 'row', alignItems: 'center', padding: 21, backgroundColor: B.headA },   // lighter teal (was navy, Yamuna 2026-12-15: too dark)
   sumKicker: { color: B.onDark, opacity: 0.72, fontSize: 9, letterSpacing: 1.5, marginBottom: 4 },
   sumTitle: { color: B.onDark, fontSize: 19, fontWeight: '700', letterSpacing: -0.4 },
+  sumEditOn: { backgroundColor: '#FFFFFF', borderColor: '#FFFFFF', borderWidth: 2 },   // the open ✓: white, stands out on the teal
   sumEdit: { width: 34, height: 34, borderRadius: 9, borderWidth: 1, borderColor: 'rgba(246,251,249,0.35)', alignItems: 'center', justifyContent: 'center' },
   sumBody: { padding: 22, paddingTop: 18 },
   sumShop: { flexDirection: 'row', alignItems: 'center', paddingBottom: 15, borderBottomWidth: 1, borderBottomColor: B.line },
@@ -692,10 +721,14 @@ const st = StyleSheet.create({
   sumLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   itemTax: { paddingTop: 12, borderBottomWidth: 1, borderBottomColor: B.line },
   itemTaxRow: { paddingVertical: 10, gap: 4 },
+  glow: { borderWidth: 2, borderRadius: 12, marginHorizontal: -10, paddingHorizontal: 8 },   // content stays in line (-10 + 2 + 8 = 0)
+  itemSep: { height: 1, backgroundColor: B.line },
+  sumGstin: { color: B.muted, fontSize: 11, marginTop: 2 },
   itemTaxName: { color: B.ink, fontSize: 13, fontWeight: '700', marginBottom: 2 },
   itemTaxLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   itemTaxK: { color: B.muted, fontSize: 12 },
   itemGst: { flexDirection: 'row', alignItems: 'center', marginLeft: 10, paddingVertical: 4, paddingHorizontal: 9, borderRadius: 8, borderWidth: 1, borderColor: B.line, backgroundColor: B.surface },
+  itemGstOn: { backgroundColor: B.headA, borderColor: B.headB },   // the open "GST 18% ✓": filled teal, white text
   itemGstT: { color: B.primaryDark, fontSize: 12, fontWeight: '700' },
   itemTaxV: { color: B.ink, fontSize: 12, fontWeight: '600' },
   sumK: { color: B.muted, fontSize: 13 },

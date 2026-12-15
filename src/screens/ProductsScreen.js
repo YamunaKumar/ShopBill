@@ -26,7 +26,7 @@ export default function ProductsScreen({ navigation }) {
       <FlatList data={list} keyExtractor={r => String(r.id)} keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <View>
-            <Text style={s.label}>Search EAN, Article No., model, brand, manufacturer or HSN</Text>
+            <Text style={s.label}>Search EAN, Article No., Model, Brand, Manufacturer Or HSN</Text>
             <SearchBox style={{ marginBottom: 8 }} value={q} onChangeText={setQ} />
             <Text style={[s.mute, { marginBottom: 8 }]}>{list.length} product(s). Tap a product to see all its details and edit it.</Text>
           </View>}

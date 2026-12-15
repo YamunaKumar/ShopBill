@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { allShops } from '../db';
 import { fmtInput, parseInput } from '../dt';
 import { GSection, Tile, G } from '../InvoiceUI';
-import { Btn, Chip, DateTimeField, Dropdown, Segmented, s, C, SearchBox } from '../ui';
+import { Btn, Chip, DateTimeField, Dropdown, Segmented, s, C, SearchBox, titleCase } from '../ui';
 import { PERIODS, REPORTS, buildReport, cellText, periodRange, reportCsv, reportHtml, stockCells, stockSections } from '../reports';
 import { printReport, saveCsv } from '../reportExport';
 import PieChart, { pieParts } from '../PieChart';
@@ -110,7 +110,7 @@ export default function ReportsScreen() {
       {data && (
         <View>
           <View style={st.head}>
-            <Text style={st.title}>{data.title}</Text>
+            <Text style={st.title}>{titleCase(data.title)}</Text>
             <Text style={st.sub}>{[shopName, data.sub].filter(Boolean).join(' · ')}</Text>
           </View>
           <View style={st.tiles}>
@@ -376,7 +376,7 @@ function StockSection({ sec }) {
     <ScrollView horizontal showsHorizontalScrollIndicator style={st.detailBox}>
       <View>
         <View style={[st.tr, st.detailHead]}>
-          {detail.map(c => <Text key={c.label} style={[st.thT, { width: dw(c), textAlign: c.num ? 'right' : 'left' }]}>{c.label}</Text>)}
+          {detail.map(c => <Text key={c.label} style={[st.thT, { width: dw(c), textAlign: c.num ? 'right' : 'left' }]}>{titleCase(c.label)}</Text>)}
         </View>
         {list.map((x, k) => {
           const vals = [...stockCells(x), String(Number(x.qty) || 0), `₹ ${money((Number(x.price) || 0) * (Number(x.qty) || 0))}`];
@@ -397,7 +397,7 @@ function StockSection({ sec }) {
     <View style={st.secBox}>
       <TouchableOpacity onPress={() => setOpen(o => !o)} style={st.secHead} accessibilityRole="button" accessibilityLabel={`${open ? 'Close' : 'Open'} ${sec.label}`}>
         <Text style={st.secArrow}>{open ? '▾' : '▸'}</Text>
-        <Text style={st.secTitle}>{sec.label}</Text>
+        <Text style={st.secTitle}>{titleCase(sec.label)}</Text>
         <Text style={st.secSum}>{sec.q} {sec.q === 1 ? 'unit' : 'units'} · ₹ {money(sec.v)}</Text>
       </TouchableOpacity>
       {open && (
@@ -405,7 +405,7 @@ function StockSection({ sec }) {
           <View style={[st.tr, st.th]}>
             <Text style={[st.thT, { flex: 1 }]}>Brand / Model</Text>
             <Text style={[st.thT, { width: 54, textAlign: 'right' }]}>Qty</Text>
-            <Text style={[st.thT, { width: 124, textAlign: 'right' }]}>Stock value</Text>
+            <Text style={[st.thT, { width: 124, textAlign: 'right' }]}>Stock Value</Text>
           </View>
           {sec.groups.map(g => (
             <View key={g.brand}>
@@ -441,7 +441,7 @@ function GroupedStock({ t }) {
       {sections.length ? sections.map(sec => <StockSection key={sec.id} sec={sec} />)
         : <Text style={[s.mute, { padding: 10 }]}>{t.sections.length ? 'No stock matches.' : 'Nothing in stock.'}</Text>}
       <View style={[st.tr, st.total, { marginHorizontal: 8, marginBottom: 8, borderRadius: 8 }]}>
-        <Text style={[st.td, { flex: 1 }, st.gTotal]}>Grand total</Text>
+        <Text style={[st.td, { flex: 1 }, st.gTotal]}>Grand Total</Text>
         <Text style={[st.td, { width: 60, textAlign: 'right' }, st.gTotal]}>{tq}</Text>
         <Text style={[st.td, { width: 130, textAlign: 'right' }, st.gTotal]}>₹ {money(tv)}</Text>
       </View>
@@ -469,7 +469,7 @@ function ReportTable({ t }) {
     <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ flexGrow: 1 }}>
       <View style={{ flexGrow: 1 }}>
         <View style={[st.tr, st.th]}>
-          {t.cols.map((c, i) => <Text key={i} style={[st.thT, { width: w(c), textAlign: c.num ? 'right' : 'left' }, grow(i)]}>{c.label}</Text>)}
+          {t.cols.map((c, i) => <Text key={i} style={[st.thT, { width: w(c), textAlign: c.num ? 'right' : 'left' }, grow(i)]}>{titleCase(c.label)}</Text>)}
         </View>
         {t.rows.length ? t.rows.map((r, k) => row(r, k, k % 2 ? st.alt : null)) : <Text style={[s.mute, { padding: 10 }]}>Nothing in this period.</Text>}
         {!!t.total && row(t.total, 'total', st.total, true)}

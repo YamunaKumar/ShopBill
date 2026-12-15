@@ -15,7 +15,7 @@ import { useShop } from '../useShop';
 import { Chevron, G } from '../InvoiceUI';
 import ImportGroup, { TrashIcon } from '../ImportGroup';
 import SubcatChips, { useSubcats } from '../SubcatChips';
-import { Btn, Card, Chip, DateTimeField, Dropdown, Field, ScanIconButton, Segmented, cleanAmount, s, C, ClearX } from '../ui';
+import { Btn, Card, Chip, DateTimeField, Dropdown, Field, ScanIconButton, Segmented, cleanAmount, s, C, ClearX, titleCase } from '../ui';
 
 const blank = { ean: '', name: '', brand: '', color: '', inch: '', ram: '', storage: '', mrp: '', hsn: '8517', gst_rate: '18', imei: '', imei2: '', serial: '', cost: '', price: '', qty: '1' };
 const RAM_OPTIONS = ['2 GB', '3 GB', '4 GB', '6 GB', '8 GB', '12 GB', '16 GB', '32 GB', '64 GB'];
@@ -354,7 +354,7 @@ export default function InventoryScreen({ route }) {
                 </View>
               ) : cat === 'tv' ? null : (
                 <View>
-                  <Text style={s.label}>Accessory type</Text>
+                  <Text style={s.label}>Accessory Type</Text>
                   <SubcatChips value={sub} onSelect={x => { setSub(x); if (!editId) applyType('accessory', x); }} />
                 </View>
               )}
@@ -486,7 +486,7 @@ export default function InventoryScreen({ route }) {
               // folded: the header shows the chosen type; open: header "Accessory type", the chips, scrolled to the chosen one
               <View style={sk.subRow}>
                 <TouchableOpacity style={sk.accHead} onPress={() => setSubOpen(o => !o)} accessibilityLabel="Accessory type">
-                  <Text style={[sk.subLabel, { flex: 1 }]}>{subOpen ? 'Accessory type' : (filterSub || 'All accessories')}</Text>
+                  <Text style={[sk.subLabel, { flex: 1 }]}>{subOpen ? 'Accessory Type' : (filterSub || 'All Accessories')}</Text>
                   <Text style={sk.subChev}>{subOpen ? '▴' : '▾'}</Text>
                 </TouchableOpacity>
                 {subOpen && (
@@ -571,7 +571,7 @@ export default function InventoryScreen({ route }) {
                           style={[sk.unit, k === g.rows.length - 1 && { borderBottomWidth: 0 }]}>
                           <View style={sk.unitNo}><Text style={{ color: G.ink, fontWeight: '800', fontSize: 17 }}>{k + 1}</Text></View>
                           <View style={[{ flex: 1.7, paddingLeft: 12 }, sk.cellLine]}>
-                            <Text style={sk.cellLabel}>{idLabel}</Text>
+                            <Text style={sk.cellLabel}>{titleCase(idLabel)}</Text>
                             <Text style={[sk.cellValue, phone && !r.imei && { color: '#B26A00' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{idValue}</Text>
                           </View>
                           <View style={{ flex: 1.1, paddingLeft: 8 }}>

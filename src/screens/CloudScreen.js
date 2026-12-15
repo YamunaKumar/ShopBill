@@ -140,7 +140,7 @@ export default function CloudScreen() {
                   : x.role === 'invited' ? (x.as === 'owner' ? 'Invited as owner' : `Invited as staff: ${shopName(x.shop_uid)}`)
                     : `Staff: ${shopName(x.shop_uid)}`}</Text>
             ))}
-            <Text style={s.label}>Add as</Text>
+            <Text style={s.label}>Add As</Text>
             <Segmented value={staffRole} onSelect={setStaffRole} gap={6}
               options={[{ id: 'staff', label: 'Staff (one shop)' }, { id: 'owner', label: 'Owner (full rights)' }]} />
             <Field label="Mobile number (or e-mail)" value={staffEmail} onChangeText={setStaffEmail} autoCapitalize="none" />
@@ -167,7 +167,7 @@ export default function CloudScreen() {
       <GSection title="Supabase project" startOpen={false}>
         <View style={{ padding: 12 }}>
           <Field label="Project URL" value={url} onChangeText={setUrl} autoCapitalize="none" placeholder="https://xxxx.supabase.co" />
-          <Text style={s.label}>Anon public key</Text>
+          <Text style={s.label}>Anon Public Key</Text>
           <TextInput style={[s.input, { marginBottom: 10 }]} value={key} onChangeText={setKey} autoCapitalize="none" secureTextEntry placeholder="eyJhbGciOi..." placeholderTextColor="#8A9692" />
           <Btn title="Save project" onPress={saveProject} disabled={busy} />
           <Text style={[s.mute, { fontSize: 12, marginTop: 6 }]}>Supabase {'>'} Project Settings {'>'} API. Once set up, every new bill takes its number from the cloud, so billing needs internet.</Text>

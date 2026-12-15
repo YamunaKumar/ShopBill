@@ -130,7 +130,7 @@ export default function ProductDetailScreen({ route, navigation }) {
             <Segmented value={e.category || 'phone'} options={[...CATEGORIES, ...own]} onSelect={set('category')} />
             {e.category === 'accessory' && (
               <View>
-                <Text style={s.label}>Sub category</Text>
+                <Text style={s.label}>Sub Category</Text>
                 <SubcatChips value={e.subcategory} onSelect={set('subcategory')} />
               </View>
             )}

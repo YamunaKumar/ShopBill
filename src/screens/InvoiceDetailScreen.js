@@ -6,7 +6,7 @@ import {calc, loadInvoice, money} from '../invoice';
 import {catLabel, isUnitItem} from '../catalog';
 import {currentMember} from '../sync';
 import {G} from '../InvoiceUI';
-import {Btn, Chip, Field, cleanAmount, s, C} from '../ui';
+import {Btn, Chip, Field, cleanAmount, s, C, titleCase } from '../ui';
 import {askDeleteInvoice, dmy} from './InvoicesScreen';
 import ImportGroup, {TrashIcon} from '../ImportGroup';
 import { logAct } from '../activityLog';
@@ -274,7 +274,7 @@ export default function InvoiceDetailScreen({route, navigation}) {
                     )}
                   </View>
                   <View style={st.editRow}>
-                    <Text style={st.editK}>Rate (before GST)</Text>
+                    <Text style={st.editK}>Rate (Before GST)</Text>
                     <TextInput style={[s.input, st.rateIn]} keyboardType="decimal-pad" accessibilityLabel="Rate before GST"
                       value={draft[l.id]?.rate !== undefined ? String(draft[l.id].rate) : String(l.rateBefore)}
                       onChangeText={v => setLine(l, {rate: cleanAmount(v)})} />
@@ -320,28 +320,28 @@ export default function InvoiceDetailScreen({route, navigation}) {
         </View>
         {editGst && (
           <View style={st.gstEdit}>
-            <Text style={s.label}>GST type</Text>
+            <Text style={s.label}>GST Type</Text>
             <View style={[s.row, {flexWrap: 'wrap', marginBottom: 8}]}>
               <Chip title="CGST + SGST (same state)" on={!inter} onPress={() => setGst({rate, inter: false})} />
               <Chip title="IGST (other state)" on={inter} onPress={() => setGst({rate, inter: true})} />
             </View>
-            <Text style={s.label}>GST % for this bill</Text>
+            <Text style={s.label}>GST % For This Bill</Text>
             <View style={[s.row, {flexWrap: 'wrap'}]}>
               {GST_CHOICES.map(g => <Chip key={g} title={`${g}%`} on={rate === g} onPress={() => setGst({rate: g, inter})} />)}
             </View>
           </View>
         )}
-        <View style={st.gstRow}><Text style={st.gstK}>Price before GST</Text><Text style={st.gstV}>₹ {money(t.taxable)}</Text></View>
-        {!!t.disc && <View style={st.gstRow}><Text style={st.gstK}>Discount (included above)</Text><Text style={st.gstV}>₹ {money(t.disc)}</Text></View>}
+        <View style={st.gstRow}><Text style={st.gstK}>Price Before GST</Text><Text style={st.gstV}>₹ {money(t.taxable)}</Text></View>
+        {!!t.disc && <View style={st.gstRow}><Text style={st.gstK}>Discount (Included Above)</Text><Text style={st.gstV}>₹ {money(t.disc)}</Text></View>}
         {inter ? (
-          <View style={st.gstRow}><Text style={st.gstK}>IGST {rate}%</Text><Text style={st.gstV}>₹ {money(t.igst)}</Text></View>
+          <View style={st.gstRow}><Text style={st.gstK}>IGST {titleCase(rate)}%</Text><Text style={st.gstV}>₹ {money(t.igst)}</Text></View>
         ) : (
           <>
-            <View style={st.gstRow}><Text style={st.gstK}>CGST {rate / 2}%</Text><Text style={st.gstV}>₹ {money(t.cgst)}</Text></View>
-            <View style={st.gstRow}><Text style={st.gstK}>SGST {rate / 2}%</Text><Text style={st.gstV}>₹ {money(t.sgst)}</Text></View>
+            <View style={st.gstRow}><Text style={st.gstK}>CGST {titleCase(rate / 2)}%</Text><Text style={st.gstV}>₹ {money(t.cgst)}</Text></View>
+            <View style={st.gstRow}><Text style={st.gstK}>SGST {titleCase(rate / 2)}%</Text><Text style={st.gstV}>₹ {money(t.sgst)}</Text></View>
           </>
         )}
-        {!!t.roundOff && <View style={st.gstRow}><Text style={st.gstK}>Round off</Text><Text style={st.gstV}>₹ {t.roundOff > 0 ? '+' : ''}{money(t.roundOff)}</Text></View>}
+        {!!t.roundOff && <View style={st.gstRow}><Text style={st.gstK}>Round Off</Text><Text style={st.gstV}>₹ {t.roundOff > 0 ? '+' : ''}{money(t.roundOff)}</Text></View>}
       </View>
 
       <View style={st.total}>

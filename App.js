@@ -49,7 +49,7 @@ const BackToInvoices = ({navigation}) => (
 );
 
 const purchaseDetailOptions = ({navigation}) => ({
-  title: 'Supplier invoice',
+  title: 'Supplier Invoice',
   headerLeft: () => <BackToInvoices navigation={navigation} />,
 });
 
@@ -147,7 +147,7 @@ const BillTitle = () => {
     <View style={st.billTitle}>
       <Brand size={width < 600 ? 23 : 25} />
       {width >= 600 && <View style={st.billDivider} />}
-      {width >= 600 && <Text style={st.billWork}>Billing workspace</Text>}
+      {width >= 600 && <Text style={st.billWork}>Billing Workspace</Text>}
     </View>
   );
 };
@@ -159,7 +159,7 @@ const billOptions = ({navigation, route}) => ({
   headerLeft: () => <MenuButton navigation={navigation} current={route.name} color="#0A262C" />,
 });
 const logOptions = ({navigation}) => ({
-  title: 'Activity log',
+  title: 'Activity Log',
   headerLeft: () => <BackArrow onPress={() => navigation.navigate('Home')} />,
 });
 
@@ -173,7 +173,7 @@ const newTransferOptions = ({navigation}) => ({
   headerLeft: () => <BackArrow onPress={() => navigation.navigate('Transfers')} />,
 });
 const transferDetailOptions = ({navigation, route}) => ({
-  title: route.params?.number || 'Stock transfer',
+  title: route.params?.number || 'Stock Transfer',
   headerLeft: () => <BackArrow onPress={() => navigation.navigate('Transfers')} />,
 });
 
@@ -200,7 +200,7 @@ function StaffWait({onDone}) {
   return (
     <View style={st.waitPage}>
       <View style={st.waitCard}>
-        <Text style={st.waitTitle}>Your shop has not arrived yet</Text>
+        <Text style={st.waitTitle}>Your Shop Has Not Arrived Yet</Text>
         <Text style={st.waitText}>
           You are signed in as staff, but your shop's details have not come down from the cloud. Check the internet and tap Try again.
           If it still does not come, ask the owner to check that your e-mail or mobile was added under Cloud sync, Owners and staff.
@@ -279,15 +279,15 @@ export default function App() {
         />
         <Tab.Screen name="Products" component={ProductsScreen} />
         <Tab.Screen name="Buyers" component={CustomersScreen} options={{title: 'Customers'}} />
-        <Tab.Screen name="Invoices" component={InvoicesScreen} options={{title: 'Customer invoices'}} />
-        <Tab.Screen name="SupplierInvoices" component={SupplierInvoicesScreen} options={{title: 'Supplier invoices'}} />
+        <Tab.Screen name="Invoices" component={InvoicesScreen} options={{title: 'Customer Invoices'}} />
+        <Tab.Screen name="SupplierInvoices" component={SupplierInvoicesScreen} options={{title: 'Supplier Invoices'}} />
         <Tab.Screen name="Shop" component={ShopScreen} />
         <Tab.Screen name="Reports" component={ReportsScreen} />
         <Tab.Screen name="ActivityLog" component={ActivityLogScreen} options={logOptions} />
         <Tab.Screen
           name="Cloud"
           component={CloudScreen}
-          options={{title: 'Cloud sync'}}
+          options={{title: 'Cloud Sync'}}
         />
         <Tab.Screen
           name="PurchaseDetail"

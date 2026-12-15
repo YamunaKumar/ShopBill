@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { lastEmail, lastPhone, sendOtp, signIn, signUp, syncNow, verifyOtp } from '../sync';
+import { titleCase } from '../ui';
 
 // Login page, Yamuna's design (2026-12-13, "shopbill-login"): teal / mint two-tone background, a white card with a
 // teal header (ShopBill, tagline, "Powered by Maya AI" badge), rounded fields, a teal button, and in the browser a
@@ -120,7 +121,7 @@ export default function LoginScreen({ onDone }) {
               </View>
 
               <View style={st.form}>
-                <Text style={st.title}>{heading}</Text>
+                <Text style={st.title}>{titleCase(heading)}</Text>
 
                 {mode === 'email' && (
                   <View>
@@ -142,7 +143,7 @@ export default function LoginScreen({ onDone }) {
 
                 {mode === 'phone' && (
                   <View>
-                    <Text style={st.label}>Mobile number</Text>
+                    <Text style={st.label}>Mobile Number</Text>
                     <View style={st.phoneRow}>
                       <View style={st.cc}><Text style={st.ccT}>+91</Text></View>
                       <TextInput value={mobile} onChangeText={t => setMobile(t.replace(/\D/g, '').slice(0, 10))} keyboardType="phone-pad"
@@ -196,7 +197,7 @@ function Input({ label, style, ...rest }) {
   const [focus, setFocus] = useState(false);
   return (
     <View style={{ marginBottom: 14 }}>
-      <Text style={st.label}>{label}</Text>
+      <Text style={st.label}>{titleCase(label)}</Text>
       <TextInput placeholderTextColor="#9AA5A0" {...rest} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
         style={[st.input, focus && st.inputFocus, style]} />
     </View>
@@ -268,7 +269,7 @@ function AndroidCorner() {
         <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
           <View style={st.panelIcon}><PhoneIcon color={K.primary} /></View>
           <View style={{ flex: 1, minWidth: 0, marginLeft: 12 }}>
-            <Text style={st.panelTitle}>Scan labels faster on Android</Text>
+            <Text style={st.panelTitle}>Scan Labels Faster On Android</Text>
             <Text style={st.panelCopy}>Download, tap, install. Done!</Text>
           </View>
           <TouchableOpacity onPress={() => setOpen(false)} accessibilityLabel="Close Android app details" style={{ padding: 6 }}>

@@ -69,11 +69,11 @@ export default function GstSetupScreen({ onDone, onSignedOut }) {
       <ScrollView contentContainerStyle={st.page} keyboardShouldPersistTaps="handled">
         <View style={st.card}>
           <View style={st.head}>
-            <Text style={st.title}>Set up your shop</Text>
+            <Text style={st.title}>Set Up Your Shop</Text>
             <Text style={st.sub}>Enter the shop's GST number. The name and address are filled in from GST.</Text>
           </View>
           <View style={{ padding: 18 }}>
-            <Text style={ui.label}>GST number (GSTIN)</Text>
+            <Text style={ui.label}>GST Number (GSTIN)</Text>
             <TextInput value={gstin} onChangeText={t => { setGstin(t.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 15)); setInfo(null); setForm(null); setErr(''); }}
               autoCapitalize="characters" maxLength={15} placeholder="33ABCDE1234F1Z7" placeholderTextColor="#9AA5A0" autoFocus
               style={[ui.input, st.gstin]} onSubmitEditing={fetchDetails} />
@@ -97,7 +97,7 @@ export default function GstSetupScreen({ onDone, onSignedOut }) {
 
             {!!form && (
               <View style={{ marginTop: 14 }}>
-                <Text style={st.sec}>Check your shop details</Text>
+                <Text style={st.sec}>Check Your Shop Details</Text>
                 <Field label="Shop name (printed on the invoice)" value={form.name} onChangeText={set('name')} />
                 <Field label="Address" value={form.address} onChangeText={set('address')} multiline />
                 <Field label="Phone" value={form.phone} onChangeText={set('phone')} keyboardType="phone-pad" />

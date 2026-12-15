@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { titleCase } from './ui';
 
 // Building blocks of the supplier invoice page: a section with a dark green header (icon, title, pencil, chevron),
 // a value tile, a small badge and a green total box.
@@ -20,7 +21,7 @@ export function GSection({ icon, title, onEdit, editing, startOpen = true, actio
       <View style={st.head}>
         <TouchableOpacity onPress={() => setOn(x => !x)} style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}>
           {!!icon && <Text style={st.icon}>{icon}</Text>}
-          <Text style={st.title} numberOfLines={1}>{title}</Text>
+          <Text style={st.title} numberOfLines={1}>{titleCase(title)}</Text>
         </TouchableOpacity>
         {!!onEdit && (
           <TouchableOpacity onPress={() => { onEdit(); setOn(true); }} accessibilityLabel={`Edit ${title}`} hitSlop={8}
@@ -41,7 +42,7 @@ export const Tile = ({ icon, label, value, green, style }) => (
   <View style={[st.tile, green && { backgroundColor: G.greenBg, borderColor: '#B9E3C4' }, style]}>
     {!!icon && <Text style={[st.tileIcon, green && { color: G.green }]}>{icon}</Text>}
     <View style={{ flex: 1 }}>
-      <Text style={st.tileLabel}>{label}</Text>
+      <Text style={st.tileLabel}>{titleCase(label)}</Text>
       <Text style={[st.tileValue, green && { color: G.ink }]} numberOfLines={2}>{value || '-'}</Text>
     </View>
   </View>

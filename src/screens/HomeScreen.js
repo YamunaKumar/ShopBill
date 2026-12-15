@@ -7,6 +7,7 @@ import { db, activeShop } from '../db';
 import { money } from '../invoice';
 import FontIcon from '../FontIcon';
 import { Brand, D, MenuButton, MenuList, WorkspaceCard, loadUser } from '../Menu';
+import { titleCase } from '../ui';
 
 // Home (Yamuna's design "shopbill-home-menu", 2026-12-13; Bootstrap font icons, src/FontIcon.js).
 //  computer (over 900 px): the menu as a sidebar at the left (brand, shop card, WORKSPACE pages, Settings, Log out,
@@ -205,7 +206,7 @@ export default function HomeScreen({ navigation }) {
             {/* quick actions */}
             <View style={[st.sectionHead, { marginTop: phone ? 22 : 37, marginBottom: phone ? 12 : 19 }]}>
               <View style={{ flex: 1 }}>
-                <Text style={st.h2}>{phone ? 'Quick actions' : 'What would you like to do?'}</Text>
+                <Text style={st.h2}>{phone ? 'Quick Actions' : 'What Would You Like To Do?'}</Text>
                 {!phone && <Text style={st.h2sub}>Everything you need to run your shop, one tap away.</Text>}
               </View>
               {desk && <Text style={st.sectionLabel}>YOUR QUICK ACTIONS</Text>}
@@ -228,7 +229,7 @@ export default function HomeScreen({ navigation }) {
                     <View style={[st.toolIcon, { backgroundColor: bg }]}><FontIcon name={icon} size={25} color={fg} /></View>
                     <View style={{ flex: 1, minWidth: 0, marginLeft: narrowDesk ? 12 : 16 }}>
                       <Text style={st.tag}>{tag}</Text>
-                      <Text style={st.toolTitle}>{title}</Text>
+                      <Text style={st.toolTitle}>{titleCase(title)}</Text>
                       <Text style={st.toolLine}>{line}</Text>
                     </View>
                     <FontIcon name="arrow-up-right" size={20} color={D.subtle} style={{ marginLeft: 8 }} />
@@ -276,7 +277,7 @@ function CardTitle({ title, icon, tone }) {
   const [fg, bg] = TONE[tone];
   return (
     <View style={st.cardTitle}>
-      <Text style={st.cardLabel}>{title}</Text>
+      <Text style={st.cardLabel}>{titleCase(title)}</Text>
       <View style={[st.statIcon, { backgroundColor: bg }]}><FontIcon name={icon} size={19} color={fg} /></View>
     </View>
   );
