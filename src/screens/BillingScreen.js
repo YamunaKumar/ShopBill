@@ -10,6 +10,8 @@ import { TrashIcon } from '../ImportGroup';
 import ItemInfo from '../ItemInfo';
 import { ClearX, cleanAmount, C, titleCase } from '../ui';
 import { logAct } from '../activityLog';
+import { fmtDate, fmtShowDate, parseDate } from '../dt';
+import Calendar from '../Calendar';
 import FontIcon from '../FontIcon';
 import { kvGet, kvSet } from '../syncCore';
 
@@ -31,6 +33,9 @@ const MAX_GST = 28;  // the + chip accepts an own GST % from 0 to this
 const PAYMENTS = [['Cash', 'cash'], ['UPI', 'phone'], ['Card', 'credit-card'], ['Finance', 'cash-coin']];
 const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
 
+// A small thin calendar mark for the bill date box (Yamuna, 2026-12-15: minimal size)
+const MiniCal = () => (<View style={st.miniCal}><View style={st.miniCalTop} /></View>);
+
 export default function BillingScreen() {
   const { shops, activeId, shop, pick, reload } = useShop();
   const { width } = useWindowDimensions();
@@ -48,6 +53,8 @@ export default function BillingScreen() {
   const [dVal, setDVal] = useState('');
   const [inter, setInter] = useState(false);
   const [pay, setPay] = useState('Cash');
+  const [billDate, setBillDate] = useState(fmtDate()); // bill date YYYY-MM-DD, editable in the Bill Summary
+  const [dateOpen, setDateOpen] = useState(false);
   const [scan, setScan] = useState(false);
 
   // The selling price INCLUDES GST (Yamuna, 2026-12-15; before that GST was added on top): calc() takes the GST out of
@@ -174,15 +181,18 @@ export default function BillingScreen() {
   const setCommonGst = g => { setBillGst(g); setLines(ls => ls.map(l => ({ ...l, gst: null }))); };
   const setPrice = (i, v) => setLines(ls => ls.map((l, k) => (k === i ? { ...l, price: Number(cleanAmount(v)) || 0 } : l)));
 
-  const reset = () => { setCust(emptyCust); setRepeat(null); setLines([]); setDVal(''); setInter(false); setPay('Cash'); setEditTot(false); setBillGst(18); setGstOpen(null); };
+  const reset = () => { setBillDate(fmtDate()); setDateOpen(false); setCust(emptyCust); setRepeat(null); setLines([]); setDVal(''); setInter(false); setPay('Cash'); setEditTot(false); setBillGst(18); setGstOpen(null); };
 
   const save = async () => {
     if (!cust.name.trim() || cust.mobile.length !== 10) return Alert.alert('Buyer details needed', 'Enter the buyer name and a 10-digit mobile number.');
     if (!lines.length) return Alert.alert('Add at least one item to the bill');
     if (!shop.gstin) return Alert.alert('Shop GST number missing', 'Add a GST number for this shop under Shop before billing.');
     if (lines.some(l => !(Number(l.price) > 0))) return Alert.alert('Price missing', 'An item has no selling price. Enter the price on that line.');
+    const dayIso = parseDate(billDate);
+    if (!dayIso) return Alert.alert('Check the bill date', 'Pick the bill date in the Bill Summary.');
+    if (billDate > fmtDate()) return Alert.alert('Bill date in the future', 'The bill date cannot be after today. Pick today or an earlier day in the Bill Summary.');
     try {
-      const id = await createInvoice({ shop, customer: cust, lines: billLines, discountType: dType, discountVal: dVal, interState: inter, payMode: pay });
+      const id = await createInvoice({ shop, customer: cust, lines: billLines, discountType: dType, discountVal: dVal, interState: inter, payMode: pay, billDate: dayIso });
       const made = await (await db()).getFirstAsync('SELECT number, total FROM invoices WHERE id=?', [id]).catch(() => null);
       await logAct('New bill', `Created bill ${made ? made.number : `#${id}`}, ${cust.name.trim()} ${cust.mobile}, ${lines.length} item(s), Rs. ${made ? made.total : ''}`);
       Alert.alert('Invoice saved', 'What would you like to do?', [
@@ -364,10 +374,20 @@ export default function BillingScreen() {
         <View style={st.sumShop}>
           <FontIcon name="shop" size={15} color={B.primary} />
           {/* the shop and, under it, its GSTIN (Yamuna, 2026-12-15) */}
-          <View style={{ flex: 1, marginLeft: 7 }}>
-            <Text style={[st.sumShopT, { marginLeft: 0 }]} numberOfLines={1}>{shop.name}</Text>
+          <View style={{ flex: 1, marginLeft: 7, justifyContent: 'center' }}>
+            <Text style={[st.sumShopT, { marginLeft: 0, flex: 0 }]} numberOfLines={1}>{shop.name}</Text>
             <Text style={[st.sumGstin, !shop.gstin && { color: C.warn }]} numberOfLines={1}>{shop.gstin ? `GSTIN ${shop.gstin}` : 'GSTIN not set'}</Text>
           </View>
+          {/* the bill date (today: the bill is saved with today's date) at the right of the shop (Yamuna, 2026-12-15) */}
+          {/* editable always (Yamuna, 2026-12-15): tap = calendar; the bill and its number's FY take this date */}
+          <TouchableOpacity onPress={() => setDateOpen(true)} accessibilityLabel="Change the bill date" style={{ alignItems: 'flex-end', marginLeft: 10 }}>
+            <Text style={st.sumDateL}>Date</Text>
+            <View style={st.sumDateBox}>
+              <Text style={st.sumDate}>{fmtShowDate(parseDate(billDate) || new Date().toISOString())}</Text>
+              <MiniCal />
+            </View>
+          </TouchableOpacity>
+          <Calendar visible={dateOpen} dateOnly value={billDate} onPick={v => { setDateOpen(false); setBillDate(v); }} onClose={() => setDateOpen(false)} />
         </View>
         {editTot && (
           <View style={st.gstEdit}>
@@ -706,6 +726,11 @@ const st = StyleSheet.create({
   sumEdit: { width: 34, height: 34, borderRadius: 9, borderWidth: 1, borderColor: 'rgba(246,251,249,0.35)', alignItems: 'center', justifyContent: 'center' },
   sumBody: { padding: 22, paddingTop: 18 },
   sumShop: { flexDirection: 'row', alignItems: 'center', paddingBottom: 15, borderBottomWidth: 1, borderBottomColor: B.line },
+  sumDateL: { color: B.muted, fontSize: 12 },
+  sumDate: { color: B.ink, fontSize: 13, fontWeight: '700' },
+  sumDateBox: { flexDirection: 'row', alignItems: 'center', marginTop: 3, borderWidth: 1, borderColor: B.line, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4 },
+  miniCal: { width: 12, height: 12, borderWidth: 1.3, borderColor: B.headA, borderRadius: 2.5, marginLeft: 6, overflow: 'hidden' },
+  miniCalTop: { height: 3, backgroundColor: B.headA },
   sumShopT: { color: B.muted, fontSize: 12, marginLeft: 7, flex: 1 },
   gstEdit: { paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: B.line },
   gstLabel: { color: B.ink, fontSize: 12, fontWeight: '700', marginBottom: 7 },

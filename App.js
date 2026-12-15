@@ -27,6 +27,7 @@ import CloudScreen from './src/screens/CloudScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import GstSetupScreen from './src/screens/GstSetupScreen';
 import ReportsScreen from './src/screens/ReportsScreen';
+import {BackButton} from './src/SubPageBack';
 import ActivityLogScreen from './src/screens/ActivityLogScreen';
 
 const Tab = createBottomTabNavigator();
@@ -40,26 +41,15 @@ const screenOptions = ({navigation, route}) => ({
   headerLeft: () => <MenuButton navigation={navigation} current={route.name} />,
 });
 
-const BackToInvoices = ({navigation}) => (
-  <TouchableOpacity
-    onPress={() => navigation.navigate('SupplierInvoices')}
-    style={st.back}>
-    <Text style={st.backText}>{'‹ Back'}</Text>
-  </TouchableOpacity>
-);
+// every sub page: the same "‹ Back" at the top left (src/SubPageBack.js, 2026-12-15)
+const BackToInvoices = ({navigation}) => <BackButton onPress={() => navigation.navigate('SupplierInvoices')} />;
 
 const purchaseDetailOptions = ({navigation}) => ({
   title: 'Supplier Invoice',
   headerLeft: () => <BackToInvoices navigation={navigation} />,
 });
 
-const BackToProducts = ({navigation}) => (
-  <TouchableOpacity
-    onPress={() => navigation.navigate('Products')}
-    style={st.back}>
-    <Text style={st.backText}>{'‹ Back'}</Text>
-  </TouchableOpacity>
-);
+const BackToProducts = ({navigation}) => <BackButton onPress={() => navigation.navigate('Products')} />;
 
 // Stock: a + at the top right opens the form to add new stock
 const AddStock = ({navigation}) => (
@@ -72,11 +62,7 @@ const AddStock = ({navigation}) => (
 );
 
 // Customer invoice details and its PDF view: a back arrow, the invoice number, and the actions at the right
-const BackArrow = ({onPress}) => (
-  <TouchableOpacity onPress={onPress} accessibilityLabel="Back" style={st.back}>
-    <Text style={st.arrow}>{'←'}<Text style={st.backWord}> Back</Text></Text>
-  </TouchableOpacity>
-);
+const BackArrow = ({onPress}) => <BackButton onPress={onPress} />;
 const fail = e => Alert.alert('Invoice PDF', String((e && e.message) || e));
 const share = id => shareInvoicePdf(id).catch(fail);
 

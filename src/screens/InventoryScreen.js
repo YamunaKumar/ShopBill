@@ -15,6 +15,7 @@ import { useShop } from '../useShop';
 import { Chevron, G } from '../InvoiceUI';
 import ImportGroup, { TrashIcon } from '../ImportGroup';
 import SubcatChips, { useSubcats } from '../SubcatChips';
+import { useSubPageBack } from '../SubPageBack';
 import { Btn, Card, Chip, DateTimeField, Dropdown, Field, ScanIconButton, Segmented, cleanAmount, s, C, ClearX, titleCase } from '../ui';
 
 const blank = { ean: '', name: '', brand: '', color: '', inch: '', ram: '', storage: '', mrp: '', hsn: '8517', gst_rate: '18', imei: '', imei2: '', serial: '', cost: '', price: '', qty: '1' };
@@ -129,6 +130,7 @@ export default function InventoryScreen({ route }) {
     setFormOpen(true);
   }, []);
   const closeForm = () => { clearForm(); setFormOpen(false); };
+  useSubPageBack(formOpen, closeForm); // "‹ Back" at the top left while the add / edit form is open
   // the + at the top right (App.js) sets the "add" parameter: open a blank form
   const addAt = route && route.params && route.params.add;
   useLayoutEffect(() => { if (addAt) openNew(); }, [addAt, openNew]);
@@ -337,7 +339,7 @@ export default function InventoryScreen({ route }) {
       <View style={s.screen}>
         {/* top bar: the form title and Cancel (close without saving) */}
         <View style={sk.formTop}>
-          <Text style={sk.formTitle}>{editId ? 'Edit item' : 'Add stock'}</Text>
+          <Text style={sk.formTitle}>{editId ? 'Edit Item' : 'Add Stock'}</Text>
           <TouchableOpacity onPress={closeForm} style={sk.cancelBtn} activeOpacity={0.7} hitSlop={10} accessibilityLabel="Close without saving">
             <Text style={sk.cancelX}>{'✕'}</Text>
           </TouchableOpacity>

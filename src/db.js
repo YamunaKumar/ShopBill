@@ -147,8 +147,12 @@ async function localMax(d, sql, params, head) {
   return max;
 }
 
-export async function createInvoice({ shop: shopArg, customer, lines, discountType, discountVal, interState, payMode }) {
+export async function createInvoice({ shop: shopArg, customer, lines, discountType, discountVal, interState, payMode, billDate }) {
   const d = await db();
+  // the bill date (Yamuna, 2026-12-15: editable on New bill): that day with the time now; the number's FY follows it
+  const when = new Date();
+  if (billDate) { const p = new Date(billDate); if (!Number.isNaN(p.getTime())) when.setFullYear(p.getFullYear(), p.getMonth(), p.getDate()); }
+  const fy = fyOf(when);
   let id;
   // With cloud sync: first get the other devices' latest sales (a phone sold on the PC is not sold twice), then the
   // number from the cloud series of this shop. Without cloud sync: the shop's own counter on this device.
@@ -156,9 +160,9 @@ export async function createInvoice({ shop: shopArg, customer, lines, discountTy
   if ((await cloudConfig()).url) {
     await syncNow();
     const sh = await d.getFirstAsync('SELECT * FROM shops WHERE id=?', [shopArg.id]);
-    const head = `${sh.prefix || 'INV'}/${fyOf()}/`;
+    const head = `${sh.prefix || 'INV'}/${fy}/`;
     const min = Math.max(sh.last_seq || 0, await localMax(d, 'SELECT number FROM invoices WHERE shop_id=? AND number LIKE ?', [sh.id, `${head}%`], head));
-    cloudSeq = await cloudNumber(`INV|${sh.uid}|${sh.prefix || 'INV'}|${fyOf()}`, min);
+    cloudSeq = await cloudNumber(`INV|${sh.uid}|${sh.prefix || 'INV'}|${fy}`, min);
   }
   await d.withTransactionAsync(async () => {
     const shop = await d.getFirstAsync('SELECT * FROM shops WHERE id=?', [shopArg.id]);
@@ -180,11 +184,11 @@ export async function createInvoice({ shop: shopArg, customer, lines, discountTy
     const t = calc(lines.map(l => ({ ...l.inv, qty: l.qty, price: l.price, gst_rate: l.inv.gst_rate })), discountType, discountVal, interState);
     const seq = cloudSeq ?? shop.last_seq + 1;
     await d.runAsync('UPDATE shops SET last_seq=? WHERE id=?', [Math.max(seq, shop.last_seq || 0), shop.id]);
-    const number = `${shop.prefix || 'INV'}/${fyOf()}/${String(seq).padStart(4, '0')}`;
+    const number = `${shop.prefix || 'INV'}/${fy}/${String(seq).padStart(4, '0')}`;
     const r = await d.runAsync(
       `INSERT INTO invoices(number,date,shop_id,customer_id,gross,discount,taxable,cgst,sgst,igst,round_off,total,pay_mode,inter_state,shop_json,customer_json)
        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [number, new Date().toISOString(), shop.id, cid, t.gross, t.disc, t.taxable, t.cgst, t.sgst, t.igst, t.roundOff, t.total,
+      [number, when.toISOString(), shop.id, cid, t.gross, t.disc, t.taxable, t.cgst, t.sgst, t.igst, t.roundOff, t.total,
        payMode, interState ? 1 : 0, JSON.stringify(shop), JSON.stringify(customer)]);
     id = r.lastInsertRowId;
     for (const l of lines) {
@@ -326,40 +330,72 @@ export async function createPurchase({ shop: shopArg, supplier, invoiceNo, irn, 
        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [shop.id, sup.id, invoiceNo, irn || null, purchaseDate, r2(gross), r2(taxable), inter ? 0 : r2(tax / 2), inter ? 0 : r2(tax / 2), inter ? r2(tax) : 0,
        r2(total - gross), total, inter ? 1 : 0, new Date().toISOString()])).lastInsertRowId;
-    for (const l of lines) {
-      const phone = l.category === 'phone';
-      if (phone) {
-        const ids = [l.imei, l.imei2].filter(Boolean);
-        if (ids.length) {
-          const ph = ids.map(() => '?').join(',');
-          const x = await d.getFirstAsync(
-            `SELECT i.name, i.imei, i.imei2, i.status, s.name AS shop_name FROM inventory i LEFT JOIN shops s ON s.id=i.shop_id
-             WHERE i.imei IN (${ph}) OR i.imei2 IN (${ph})`, [...ids, ...ids]);
-          if (x) throw new Error(phoneAddedText(x));
-        }
-      }
-      // a serial number already in stock (re-imported invoice, misread number) is refused
-      if (l.serial) {
-        const sx = await d.getFirstAsync('SELECT name FROM inventory WHERE serial=?', [l.serial]);
-        if (sx) throw new Error(`Serial number ${l.serial} is already in stock ("${sx.name}").`);
-      }
-      const qty = phone || (l.category === 'tv' && l.serial) ? 1 : l.qty; // a TV without a serial number is counted by qty
-      const acc = l.category === 'accessory';
-      const pid = l.ean ? await upsertProduct(d, { ean: l.ean, article_no: l.article_no, model: l.name, category: l.category, subcategory: acc ? l.subcategory : null,
-        brand: l.brand, manufacturer: l.manufacturer, hsn: l.hsn, gst_rate: l.gst_rate, ram: l.ram, storage: l.storage, color: l.color }) : null;
-      const inv = await d.runAsync(
-        `INSERT INTO inventory(name,hsn,gst_rate,imei,imei2,serial,cost,price,qty,added_on,purchase_date,brand,color,ram,storage,mrp,shop_id,category,subcategory,product_id,inch)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        [l.name, l.hsn, l.gst_rate, phone ? (l.imei || null) : null, phone ? (l.imei2 || null) : null, l.serial || null,
-         (l.rate * qty - (l.disc || 0)) / qty, l.price || 0, qty, purchaseDate, purchaseDate, l.brand || null, l.color || null, phone ? (l.ram || null) : null,
-         phone ? (l.storage || null) : null, Number(l.mrp) || null, shop.id, l.category, acc ? l.subcategory : null, pid || l.product_id || null, l.category === 'tv' ? (l.inch || null) : null]);
-      await d.runAsync(
-        'INSERT INTO purchase_lines(purchase_id,inventory_id,name,category,subcategory,hsn,gst_rate,qty,rate,imei,imei2,disc) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-        [id, inv.lastInsertRowId, l.name, l.category, phone ? null : l.subcategory, l.hsn, l.gst_rate, qty, l.rate, phone ? (l.imei || null) : null, phone ? (l.imei2 || null) : null, l.disc || 0]);
-    }
+    await insertPurchaseLines(d, shop, id, purchaseDate, lines);
   });
   kickSync();
   return id;
+}
+
+// The stock rows and purchase_lines of supplier invoice lines (used by createPurchase and addPurchaseItems): a phone's
+// IMEI or a serial already in stock is refused. Runs inside the caller's transaction.
+async function insertPurchaseLines(d, shop, purchaseId, purchaseDate, lines) {
+  for (const l of lines) {
+    const phone = l.category === 'phone';
+    if (phone) {
+      const ids = [l.imei, l.imei2].filter(Boolean);
+      if (ids.length) {
+        const ph = ids.map(() => '?').join(',');
+        const x = await d.getFirstAsync(
+          `SELECT i.name, i.imei, i.imei2, i.status, s.name AS shop_name FROM inventory i LEFT JOIN shops s ON s.id=i.shop_id
+           WHERE i.imei IN (${ph}) OR i.imei2 IN (${ph})`, [...ids, ...ids]);
+        if (x) throw new Error(phoneAddedText(x));
+      }
+    }
+    // a serial number already in stock (re-imported invoice, misread number) is refused
+    if (l.serial) {
+      const sx = await d.getFirstAsync('SELECT name FROM inventory WHERE serial=?', [l.serial]);
+      if (sx) throw new Error(`Serial number ${l.serial} is already in stock ("${sx.name}").`);
+    }
+    const qty = phone || (l.category === 'tv' && l.serial) ? 1 : l.qty; // a TV without a serial number is counted by qty
+    const acc = l.category === 'accessory';
+    const pid = l.ean ? await upsertProduct(d, { ean: l.ean, article_no: l.article_no, model: l.name, category: l.category, subcategory: acc ? l.subcategory : null,
+      brand: l.brand, manufacturer: l.manufacturer, hsn: l.hsn, gst_rate: l.gst_rate, ram: l.ram, storage: l.storage, color: l.color }) : null;
+    const inv = await d.runAsync(
+      `INSERT INTO inventory(name,hsn,gst_rate,imei,imei2,serial,cost,price,qty,added_on,purchase_date,brand,color,ram,storage,mrp,shop_id,category,subcategory,product_id,inch)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [l.name, l.hsn, l.gst_rate, phone ? (l.imei || null) : null, phone ? (l.imei2 || null) : null, l.serial || null,
+       (l.rate * qty - (l.disc || 0)) / qty, l.price || 0, qty, purchaseDate, purchaseDate, l.brand || null, l.color || null, phone ? (l.ram || null) : null,
+       phone ? (l.storage || null) : null, Number(l.mrp) || null, shop.id, l.category, acc ? l.subcategory : null, pid || l.product_id || null, l.category === 'tv' ? (l.inch || null) : null]);
+    await d.runAsync(
+      'INSERT INTO purchase_lines(purchase_id,inventory_id,name,category,subcategory,hsn,gst_rate,qty,rate,imei,imei2,disc) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+      [purchaseId, inv.lastInsertRowId, l.name, l.category, phone ? null : l.subcategory, l.hsn, l.gst_rate, qty, l.rate, phone ? (l.imei || null) : null, phone ? (l.imei2 || null) : null, l.disc || 0]);
+  }
+}
+// A supplier invoice's totals worked out again from its lines (rates include tax), the same way createPurchase does
+async function recalcPurchase(d, purchaseId) {
+  const pu = await d.getFirstAsync('SELECT inter_state FROM purchases WHERE id=?', [purchaseId]);
+  const left = await d.getAllAsync('SELECT qty, rate, disc, gst_rate FROM purchase_lines WHERE purchase_id=?', [purchaseId]);
+  let gross = 0, taxable = 0;
+  for (const l of left) { const net = (l.rate || 0) * (l.qty || 0) - (l.disc || 0); gross += net; taxable += net / (1 + (l.gst_rate || 0) / 100); }
+  const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
+  const total = Math.round(gross), tax = gross - taxable, inter = !!(pu && pu.inter_state);
+  await d.runAsync('UPDATE purchases SET gross=?,taxable=?,cgst=?,sgst=?,igst=?,round_off=?,total=? WHERE id=?',
+    [r2(gross), r2(taxable), inter ? 0 : r2(tax / 2), inter ? 0 : r2(tax / 2), inter ? r2(tax) : 0, r2(total - gross), total, purchaseId]);
+}
+// Add items to a supplier invoice that is already saved (Yamuna, 2026-12-15: + on the saved invoice). The items go
+// into stock at the invoice's shop with the invoice's purchase date, and its totals are worked out again; one transaction.
+export async function addPurchaseItems(purchaseId, lines) {
+  const d = await db();
+  if (!(lines || []).length) throw new Error('Add at least one item.');
+  await d.withTransactionAsync(async () => {
+    const pu = await d.getFirstAsync('SELECT * FROM purchases WHERE id=?', [purchaseId]);
+    if (!pu) throw new Error('This supplier invoice was not found. It may have been deleted.');
+    const shop = await d.getFirstAsync('SELECT * FROM shops WHERE id=?', [pu.shop_id]);
+    if (!shop) throw new Error('The shop of this supplier invoice was not found.');
+    await insertPurchaseLines(d, shop, purchaseId, pu.purchase_date, lines);
+    await recalcPurchase(d, purchaseId);
+  });
+  kickSync();
 }
 
 // Delete a saved supplier invoice and the stock it added. Refused when any of that stock was sold (or partly sold),
@@ -401,15 +437,7 @@ export async function deletePurchaseItems(purchaseId, plIds) {
   await d.withTransactionAsync(async () => {
     for (const l of lines) if (l.inventory_id) await d.runAsync('DELETE FROM inventory WHERE id=?', [l.inventory_id]);
     await d.runAsync(`DELETE FROM purchase_lines WHERE purchase_id=? AND id IN (${ph})`, [purchaseId, ...ids]);
-    // the totals again, the same way createPurchase works them out (rates include tax)
-    const pu = await d.getFirstAsync('SELECT inter_state FROM purchases WHERE id=?', [purchaseId]);
-    const left = await d.getAllAsync('SELECT qty, rate, disc, gst_rate FROM purchase_lines WHERE purchase_id=?', [purchaseId]);
-    let gross = 0, taxable = 0;
-    for (const l of left) { const net = (l.rate || 0) * (l.qty || 0) - (l.disc || 0); gross += net; taxable += net / (1 + (l.gst_rate || 0) / 100); }
-    const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
-    const total = Math.round(gross), tax = gross - taxable, inter = !!(pu && pu.inter_state);
-    await d.runAsync('UPDATE purchases SET gross=?,taxable=?,cgst=?,sgst=?,igst=?,round_off=?,total=? WHERE id=?',
-      [r2(gross), r2(taxable), inter ? 0 : r2(tax / 2), inter ? 0 : r2(tax / 2), inter ? r2(tax) : 0, r2(total - gross), total, purchaseId]);
+    await recalcPurchase(d, purchaseId); // the totals again from the lines left
   });
   kickSync();
   return lines.length;

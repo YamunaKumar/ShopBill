@@ -90,17 +90,17 @@ export default function HomeScreen({ navigation }) {
 
   const statCards = sum && (phone ? (
     <View style={[st.stats, { gap: statGap, marginTop: 16 }]}>
-      <PhoneStat title="Stock on hand" icon="box" tone="teal" w={phoneCard} onPress={() => go('Stock')}
+      <PhoneStat title="Stock On Hand" icon="box" tone="teal" w={phoneCard} onPress={() => go('Stock')}
         value={<Text style={st.phoneTotal}>{total}</Text>} pill={`${total} items`} />
-      <PhoneStat title="Today’s sales" icon="arrow-up-right" tone="teal" w={phoneCard}
+      <PhoneStat title="Today’s Sales" icon="arrow-up-right" tone="teal" w={phoneCard}
         value={<Money v={sum.sales.t} size={23} room={phoneCard - 12} />} pill={`${sum.sales.n} ${sum.sales.n === 1 ? 'invoice' : 'invoices'}`} />
-      <PhoneStat title="Today’s purchases" icon="arrow-down-left" tone="amber" w={phoneCard}
+      <PhoneStat title="Today’s Purchases" icon="arrow-down-left" tone="amber" w={phoneCard}
         value={<Money v={sum.buys.t} size={23} room={phoneCard - 12} />} pill={`${sum.buys.n} ${sum.buys.n === 1 ? 'purchase' : 'purchases'}`} />
     </View>
   ) : (
     <View style={[st.stats, { gap: statGap, marginTop: 32 }]}>
       <TouchableOpacity activeOpacity={0.85} onPress={() => go('Stock')} style={[st.card, { flex: 1.35 }]}>
-        <CardTitle title="Stock on hand" icon="box" tone="teal" />
+        <CardTitle title="Stock On Hand" icon="box" tone="teal" />
         <Text style={st.stockTotal}>{total}<Text style={st.stockNote}>   items in your shop</Text></Text>
         <View style={[st.breakdown, narrowDesk && { gap: 12 }]}>
           <Part icon="phone" n={sum.phones} label="Phones" />
@@ -109,12 +109,12 @@ export default function HomeScreen({ navigation }) {
         </View>
       </TouchableOpacity>
       <View style={[st.card, { flex: 1 }]}>
-        <CardTitle title="Today’s sales" icon="arrow-up-right" tone="teal" />
+        <CardTitle title="Today’s Sales" icon="arrow-up-right" tone="teal" />
         <View style={st.moneyBox}><Money v={sum.sales.t} size={30} room={(inner - statGap * 2) / 3.35 - 42} /></View>
         <Foot pill={`${sum.sales.n} ${sum.sales.n === 1 ? 'invoice' : 'invoices'}`} tone="teal" text="Sales today" />
       </View>
       <View style={[st.card, { flex: 1 }]}>
-        <CardTitle title="Today’s purchases" icon="arrow-down-left" tone="amber" />
+        <CardTitle title="Today’s Purchases" icon="arrow-down-left" tone="amber" />
         <View style={st.moneyBox}><Money v={sum.buys.t} size={30} room={(inner - statGap * 2) / 3.35 - 42} /></View>
         <Foot pill={`${sum.buys.n} ${sum.buys.n === 1 ? 'purchase' : 'purchases'}`} tone="amber" text="Added today" />
       </View>
