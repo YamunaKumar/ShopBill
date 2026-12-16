@@ -1,5 +1,5 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { FlatList, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, Alert } from 'react-native';
+import { FlatList, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, Alert, useWindowDimensions } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { db, findPhoneByImei, findProductByEan, hsnForType, phoneAddedText, upsertProduct } from '../db';
 import { fmtDate, parseDate } from '../dt';
@@ -16,6 +16,9 @@ import { Chevron, G } from '../InvoiceUI';
 import ImportGroup, { TrashIcon } from '../ImportGroup';
 import SubcatChips, { useSubcats } from '../SubcatChips';
 import { useSubPageBack } from '../SubPageBack';
+import FontIcon from '../FontIcon';
+import StockItemPopup, { P } from '../StockItemPopup';
+import StockEditPopup from '../StockEditPopup';
 import { Btn, Card, Chip, DateTimeField, Dropdown, Field, ScanIconButton, Segmented, cleanAmount, s, C, ClearX, titleCase } from '../ui';
 
 const blank = { ean: '', name: '', brand: '', color: '', inch: '', ram: '', storage: '', mrp: '', hsn: '8517', gst_rate: '18', imei: '', imei2: '', serial: '', cost: '', price: '', qty: '1' };
@@ -25,14 +28,14 @@ const DEFAULT_SUB = 'Headset';
 const CATEGORIES = [{ id: 'phone', label: 'Phone' }, { id: 'tv', label: 'TV' }, { id: 'accessory', label: 'Accessories' }];
 const looksLikeImei = v => /^\d{14,16}$/.test(v);
 
-const SORTS = [{ id: 'latest', label: 'Sort: Latest' }, { id: 'oldest', label: 'Sort: Oldest' }, { id: 'price_hi', label: 'Sort: Price high to low' },
-  { id: 'price_lo', label: 'Sort: Price low to high' }, { id: 'name', label: 'Sort: Name A to Z' }];
+const SORTS = [{ id: 'latest', label: 'Latest' }, { id: 'name', label: 'Name A to Z' }, { id: 'value', label: 'Highest value' }];
 const sorters = {
   latest: (a, b) => b.id - a.id,
   oldest: (a, b) => a.id - b.id,
   price_hi: (a, b) => (b.price || 0) - (a.price || 0),
   price_lo: (a, b) => (a.price || 0) - (b.price || 0),
   name: (a, b) => String(a.name || '').localeCompare(String(b.name || '')),
+  value: (a, b) => b.id - a.id, // the products are sorted by their value after grouping
 };
 
 const HINTS = {
@@ -67,12 +70,15 @@ export default function InventoryScreen({ route }) {
   const [show, setShow] = useState('in_stock');
   const [filterShop, setFilterShop] = useState(null); // 'all', a shop id, or null = the billing (default) shop
   const [openKey, setOpenKey] = useState(null); // the item popup: { key: product, id: one stock item } or null
+  const [viewKey, setViewKey] = useState(null);
+  const [editKey, setEditKey] = useState(null); // the Stock item EDIT popup (design 2026-12-16), opened by the pencil // the Stock item popup (design 2026-12-16): { key, vkey } or null
   const [expanded, setExpanded] = useState(null); // product cards opened: { key: true }; null = only the first
   const [q, setQ] = useState('');
   const [formOpen, setFormOpen] = useState(false); // the add / edit form instead of the list
   const [sort, setSort] = useState('latest');
-  const [totOpen, setTotOpen] = useState(true); // the Total section at the bottom: open / folded
+
   const listRef = useRef(null);
+  const win = useWindowDimensions();
 
   const load = async () => {
     const d = await db();
@@ -334,6 +340,7 @@ export default function InventoryScreen({ route }) {
     { text: 'Yes', style: 'destructive', onPress: () => removeOne(`i${r.id}`) },
   ]);
 
+
   if (formOpen) {
     return (
       <View style={s.screen}>
@@ -456,165 +463,357 @@ export default function InventoryScreen({ route }) {
   const typeChips = [['all', 'All types'], ['phone', 'Phones'], ['tv', 'TVs'], ['accessory', 'Accessories'],
     // categories the shop added from supplier invoices (Smart Watch...)
     ...[...new Set(items.map(i => i.category).filter(c => c && !['phone', 'tv', 'accessory'].includes(c)))].map(c => [`c:${c}`, c])];
-  return (
-    <View style={s.screen}>
-      <FlatList ref={listRef} data={products} keyExtractor={g => g.key} keyboardShouldPersistTaps="handled"
-        ListHeaderComponent={
-          <View>
-            <View style={sk.search}>
-              <TextInput style={{ flex: 1, fontSize: 15, color: C.ink, paddingVertical: 10 }} value={q} onChangeText={setQ}
-                placeholder="Search products, EAN, IMEI or model" placeholderTextColor="#8A9692" />
-              <ClearX value={q} onClear={setQ} />
-              <ScanIconButton onPress={() => setOcr('search')} />
-            </View>
-            <View style={[s.row, { alignItems: 'center', marginBottom: 10 }]}>
-              <Text style={{ color: C.ink, fontSize: 15, marginRight: 12 }}>Shop</Text>
-              <View style={{ flex: 1 }}>
-                <Dropdown value={shopSel} onSelect={setFilterShop}
-                  options={[...shops.map(x => ({ id: x.id, label: x.id === activeId ? `${x.name} (Default)` : x.name })), { id: 'all', label: 'All shops' }]} />
-              </View>
-            </View>
-            {/* In stock / Sold / All chips, and the type combo (All types, Phones, TVs, Accessories ...) on the same row */}
-            <View style={[s.row, { alignItems: 'center', marginBottom: 10 }]}>
-              <Chip title="In stock" on={show === 'in_stock'} onPress={() => setShow('in_stock')} />
-              <Chip title="Sold" on={show === 'sold'} onPress={() => setShow('sold')} />
-              <Chip title="All" on={show === 'all'} onPress={() => setShow('all')} />
-              <View style={{ flex: 1, alignItems: 'flex-end' }}>
-                <Dropdown inline value={filterCat} options={typeChips.map(([id, label]) => ({ id, label }))}
-                  onSelect={id => { setFilterCat(id); setFilterSub(null); setSubOpen(false); }} />
-              </View>
-            </View>
-            {filterCat === 'accessory' && (
-              // folded: the header shows the chosen type; open: header "Accessory type", the chips, scrolled to the chosen one
-              <View style={sk.subRow}>
-                <TouchableOpacity style={sk.accHead} onPress={() => setSubOpen(o => !o)} accessibilityLabel="Accessory type">
-                  <Text style={[sk.subLabel, { flex: 1 }]}>{subOpen ? 'Accessory Type' : (filterSub || 'All Accessories')}</Text>
-                  <Text style={sk.subChev}>{subOpen ? '▴' : '▾'}</Text>
-                </TouchableOpacity>
-                {subOpen && (
-                  <ScrollView ref={subScroll} horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginTop: 6 }}>
-                    {[[null, 'All accessories'], ...subcats.map(x => [x, x])].map(([id, label]) => (
-                      <View key={label} onLayout={e => {
-                        const x = e.nativeEvent.layout.x;
-                        // scroll the chosen type into view when the row opens
-                        if (id === filterSub && subScroll.current) subScroll.current.scrollTo({ x: Math.max(0, x - 40), animated: false });
-                      }}>
-                        <Chip title={label} on={filterSub === id} onPress={() => { setFilterSub(id); setSubOpen(false); }} />
-                      </View>
-                    ))}
-                  </ScrollView>
-                )}
-              </View>
-            )}
-            <View style={sk.countBar}>
-              <Text style={{ fontWeight: '800', color: G.ink, fontSize: 17, flex: 1 }}>{products.length} {products.length === 1 ? 'item' : 'items'}<Text style={{ color: G.mute, fontWeight: '600', fontSize: 14 }}>{`  ·  ${allUnits} ${allUnits === 1 ? 'unit' : 'units'}`}</Text></Text>
-              <View style={{ width: 210 }}><Dropdown value={sort} onSelect={setSort} options={SORTS} /></View>
-            </View>
-          </View>}
-        ListEmptyComponent={<Text style={s.mute}>No items match. Change the shop or filter, or tap + to add stock.</Text>}
-        ListFooterComponent={catTotals.length ? (
-          // collapsible: the header "Total" with the grand total at the right; open = one line per category
-          <View style={sk.totBox}>
-            <TouchableOpacity style={sk.totHead} activeOpacity={0.8} onPress={() => setTotOpen(o => !o)} accessibilityLabel="Total">
-              <Text style={sk.totTitle}>Total</Text>
-              <Text style={sk.totAmt} numberOfLines={1}>{inr(catTotals.reduce((n, x) => n + x.amount, 0))}</Text>
-              <View style={{ width: 28, alignItems: 'center' }}><Chevron up={totOpen} color={G.dark} /></View>
-            </TouchableOpacity>
-            {totOpen && (
-              <View style={{ paddingHorizontal: 14, paddingVertical: 6 }}>
-                {catTotals.map(x => (
-                  <View key={x.label} style={sk.totRow}>
-                    <Text style={sk.totK}>{x.label} <Text style={{ color: G.mute }}>({x.units} {x.units === 1 ? 'unit' : 'units'})</Text></Text>
-                    <Text style={sk.totV}>{inr(x.amount)}</Text>
-                  </View>
-                ))}
-              </View>
-            )}
-          </View>
-        ) : null}
-        renderItem={({ item: g, index: n }) => {
-          const i = g.rows[0];
-          const phone = (i.category || 'phone') === 'phone', tv = i.category === 'tv';
-          const units = g.rows.reduce((u, r) => u + (Number(r.qty) || 0), 0);
-          // the selling price is the main price: the group total is at the selling price (purchase price only when none is set)
-          const sellOf = r => Number(r.price) || Number(r.cost) || 0;
-          const total = g.rows.reduce((u, r) => u + (Number(r.qty) || 0) * sellOf(r), 0);
-          const rupee = v => `\u20B9 ${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-          const open = isExpanded(g, n);
-          return (
-            <View style={sk.group}>
-              {/* the product: name (units), brand / colour / category, and the total at the selling price; tap to open or close */}
-              <TouchableOpacity activeOpacity={0.8} onPress={() => toggle(g, n)} style={sk.groupHead}>
-                <View style={{ flex: 1, marginRight: 8 }}>
-                  <Text style={sk.title}>{i.name} <Text style={{ color: G.green }}>({units})</Text></Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', marginTop: 4 }}>
-                    <Text style={{ color: G.mute, fontSize: 15 }}>
-                      {[i.brand, tv ? (i.inch ? `${i.inch} Inch` : '') : i.color, i.category === 'accessory' && i.subcategory].filter(Boolean).join(' \u2022 ')}
-                    </Text>
-                    <View style={sk.badge}><Text style={{ color: G.green, fontWeight: '700', fontSize: 13 }}>{catLabel(i.category, null).replace('Accessory \u00B7 Other', 'Accessory')}</Text></View>
-                  </View>
-                  {i.shop_name && shopSel === 'all' ? <Text style={{ color: G.mute, fontSize: 13, marginTop: 2 }}>Shop: {i.shop_name}</Text> : null}
-                </View>
-                <Text style={sk.groupTotal} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{rupee(total)}</Text>
-                <View style={{ width: 30, alignItems: 'center' }}><Chevron up={open} color={G.ink} /></View>
-              </TouchableOpacity>
-              {open && (
-                <View style={{ padding: 10 }}>
-                  <View style={sk.itemsBox}>
-                    <View style={sk.subHead}><Text style={{ fontWeight: '800', color: G.ink, fontSize: 17 }}>Stock Items ({g.rows.length})</Text></View>
-                    {g.rows.map((r, k) => {
-                      const sold = r.status === 'sold';
-                      // phones: the IMEI; TVs: the quantity (Yamuna, 2026-12-11); others: Qty
-                      const idLabel = phone ? 'IMEI No' : tv ? 'Quantity' : 'Qty';
-                      const idValue = phone ? (r.imei || 'Not entered') : String(Number(r.qty) || 0);
-                      return (
-                        // one stock item: number, IMEI, price, In Stock / Sold, and its delete icon; tap the row to open it
-                        <TouchableOpacity key={r.vkey || r.id} activeOpacity={0.75} onPress={() => setOpenKey({ key: g.key, id: r.id, vkey: r.vkey })}
-                          style={[sk.unit, k === g.rows.length - 1 && { borderBottomWidth: 0 }]}>
-                          <View style={sk.unitNo}><Text style={{ color: G.ink, fontWeight: '800', fontSize: 17 }}>{k + 1}</Text></View>
-                          <View style={[{ flex: 1.7, paddingLeft: 12 }, sk.cellLine]}>
-                            <Text style={sk.cellLabel}>{titleCase(idLabel)}</Text>
-                            <Text style={[sk.cellValue, phone && !r.imei && { color: '#B26A00' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{idValue}</Text>
-                          </View>
-                          <View style={{ flex: 1.1, paddingLeft: 8 }}>
-                            <Text style={sk.cellLabel}>Price</Text>
-                            <Text style={sk.cellValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{rupee(sellOf(r))}</Text>
-                          </View>
-                          <View style={[sk.status, sold && { backgroundColor: '#FDECEA' }]}>
-                            <Text style={{ color: sold ? C.warn : G.green, fontWeight: '800', fontSize: 14 }}>{sold ? 'Sold' : 'In Stock'}</Text>
-                          </View>
-                          <TouchableOpacity onPress={() => removeUnit(r)} accessibilityLabel="Delete this item" hitSlop={8} style={sk.icon}>
-                            <TrashIcon color={C.warn} size={20} />
-                          </TouchableOpacity>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
-              )}
-            </View>
-          );
-        }} />
+  // Look = Yamuna's design files StockScreen.jsx + stock.css (2026-12-16): page title + Add item, three cards,
+  // one filter card, product cards, the Total Stock Value bar, and on a computer (> 850 px) the Inventory Snapshot.
+  // Values at the PURCHASE price ("At purchase price"; the selling price when no purchase price is saved).
+  const wide = win.width > 850, narrow = win.width <= 600;
+  const rupee = v => `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const costOf = r => Number(r.cost) || Number(r.price) || 0;
+  const unitsOf = g => g.rows.reduce((u, r) => u + (Number(r.qty) || 0), 0);
+  const valueOf = g => g.rows.reduce((u, r) => u + (Number(r.qty) || 0) * costOf(r), 0);
+  if (sort === 'value') products.sort((a, b) => valueOf(b) - valueOf(a));
+  const grand = products.reduce((n, g) => n + valueOf(g), 0);
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const iconOf = c => ((c || 'phone') === 'phone' ? 'phone' : c === 'tv' ? 'tv' : 'headphones');
+  const labelOf = c => { c = c || 'phone'; return c === 'phone' ? 'Phones' : c === 'tv' ? 'TVs' : c === 'accessory' ? 'Accessories' : c; };
+  const snap = [];
+  for (const g of products) {
+    const l = labelOf(g.rows[0].category);
+    let x = snap.find(y => y.label === l);
+    if (!x) { x = { label: l, icon: iconOf(g.rows[0].category), products: 0, units: 0 }; snap.push(x); }
+    x.products += 1; x.units += unitsOf(g);
+  }
+  snap.sort((a, b) => (['Phones', 'TVs', 'Accessories'].indexOf(a.label) + 1 || 9) - (['Phones', 'TVs', 'Accessories'].indexOf(b.label) + 1 || 9));
 
+  // computer: the eyebrow and line; phones: nothing (the + sits after the search box)
+  const heading = narrow ? null : (
+    <View style={sk.headRow}>
+      <Text style={sk.eyebrow}>EVERY ITEM. EVERY DETAIL.</Text>
+      <Text style={sk.headCopy}>A clear view of what's on your shelf.</Text>
+    </View>
+  );
+  const tab = (title, id) => (
+    <TouchableOpacity key={id} onPress={() => setShow(id)} style={[sk.tab, show === id && sk.tabOn, narrow && { paddingHorizontal: 12, minHeight: 34 }]}
+      activeOpacity={0.8} accessibilityRole="button" accessibilityState={{ selected: show === id }}>
+      <Text style={[sk.tabText, show === id && { color: '#fff' }]}>{title}</Text>
+    </TouchableOpacity>
+  );
+  const controls = (
+    <View style={[sk.controls, narrow && { paddingHorizontal: 12, paddingTop: 13, borderRadius: 13 }]}>
+      <View style={!narrow && { flexDirection: 'row', alignItems: 'flex-end' }}>
+        <View style={[!narrow && { width: win.width > 1050 ? 245 : 210, marginRight: 14 }, narrow && { flexDirection: 'row', alignItems: 'center' }]}>
+          {/* the shop box has 10 px below it, so the label gets the same on phones and both sit centred */}
+          <View style={[{ flexDirection: 'row', alignItems: 'center' }, !narrow && { marginBottom: 7 }, narrow && { marginRight: 10, marginBottom: 10 }]}>
+            <FontIcon name="shop" size={13} color={P.ink} center />
+            <Text style={[sk.fLabel, { marginBottom: 0, marginLeft: 5 }]}>Shop</Text>
+          </View>
+          <View style={narrow && { flex: 1 }}>
+            <Dropdown value={shopSel} onSelect={setFilterShop}
+              options={[...shops.map(x => ({ id: x.id, label: x.id === activeId ? `${x.name} (Default)` : x.name })), { id: 'all', label: 'All shops' }]} />
+          </View>
+        </View>
+        <View style={[{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }, !narrow && { flex: 1 }]}>
+          <View style={[sk.search, { flex: 1, marginBottom: 0 }]}>
+            <FontIcon name="search" size={17} color={P.muted} center />
+            <TextInput style={sk.searchInput} value={q} onChangeText={setQ} accessibilityLabel="Search stock"
+              placeholder="Search product, brand, IMEI or model" placeholderTextColor="#8A9A98" autoCorrect={false} />
+            <ClearX value={q} onClear={setQ} />
+            <ScanIconButton onPress={() => setOcr('search')} />
+          </View>
+          <TouchableOpacity onPress={openNew} style={sk.searchAdd} accessibilityLabel="Add item" activeOpacity={0.85}>
+            <FontIcon name="plus" size={22} color="#fff" center />
+          </TouchableOpacity>
+        </View>
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 6 }}>
+        <View style={{ flexDirection: 'row', gap: narrow ? 5 : 7 }}>{tab('In stock', 'in_stock')}{tab('Sold', 'sold')}{tab('All', 'all')}</View>
+        <View style={{ flex: 1, alignItems: 'flex-end' }}>
+          <Dropdown inline value={filterCat} options={typeChips.map(([id, label]) => ({ id, label }))}
+            onSelect={id => { setFilterCat(id); setFilterSub(null); setSubOpen(false); }} />
+        </View>
+      </View>
+      {filterCat === 'accessory' && (
+        // folded: the header shows the chosen type; open: header "Accessory type", the chips, scrolled to the chosen one
+        <View style={[sk.subRow, { marginTop: 10 }]}>
+          <TouchableOpacity style={sk.accHead} onPress={() => setSubOpen(o => !o)} accessibilityLabel="Accessory type">
+            <Text style={[sk.subLabel, { flex: 1 }]}>{subOpen ? 'Accessory Type' : (filterSub || 'All Accessories')}</Text>
+            <Text style={sk.subChev}>{subOpen ? '▴' : '▾'}</Text>
+          </TouchableOpacity>
+          {subOpen && (
+            <ScrollView ref={subScroll} horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginTop: 6 }}>
+              {[[null, 'All accessories'], ...subcats.map(x => [x, x])].map(([id, label]) => (
+                <View key={label} onLayout={e => {
+                  const x = e.nativeEvent.layout.x;
+                  // scroll the chosen type into view when the row opens
+                  if (id === filterSub && subScroll.current) subScroll.current.scrollTo({ x: Math.max(0, x - 40), animated: false });
+                }}>
+                  <Chip title={label} on={filterSub === id} onPress={() => { setFilterSub(id); setSubOpen(false); }} />
+                </View>
+              ))}
+            </ScrollView>
+          )}
+        </View>
+      )}
+      <View style={[sk.meta, narrow && { marginHorizontal: -12, paddingHorizontal: 12 }]}>
+        <Text style={{ flex: 1, color: P.muted, fontSize: 13 }}>
+          <Text style={{ color: P.ink, fontWeight: '800', fontSize: 14 }}>{plural(products.length, 'item')}</Text>{'  •  '}{allUnits} units
+        </Text>
+        <Text style={{ color: P.muted, fontSize: 13, marginRight: 4 }}>Sort:</Text>
+        <Dropdown inline value={sort} onSelect={setSort} options={SORTS} />
+      </View>
+    </View>
+  );
+  const renderProduct = (g, n) => {
+    const i = g.rows[0];
+    const phone = (i.category || 'phone') === 'phone', tv = i.category === 'tv';
+    const units = unitsOf(g);
+    const open = isExpanded(g, n);
+    const onePrice = g.rows.every(r => costOf(r) === costOf(i));
+    const desc = (phone ? [i.color, i.ram, i.storage] : tv ? [i.inch ? `${i.inch} Inch` : '', i.color]
+      : [i.color, i.category === 'accessory' && i.subcategory]).filter(Boolean);
+    const type = catLabel(i.category, null).replace('Accessory · Other', 'Accessory');
+    const view = r => setViewKey({ key: g.key, vkey: r.vkey || `i${r.id}` });
+    return (
+      <View key={g.key} style={[sk.product, open && sk.productOpen]}>
+        {open && <View style={sk.productBar} />}
+        <TouchableOpacity activeOpacity={0.85} onPress={() => toggle(g, n)} accessibilityState={{ expanded: open }}
+          style={[sk.toggle, open && { backgroundColor: P.soft }, narrow && { paddingVertical: 14, paddingLeft: 13, paddingRight: 11 }]}>
+          {!narrow && (
+            <View style={[sk.productIcon, open && { backgroundColor: '#fff' }]}>
+              <FontIcon name={iconOf(i.category)} size={21} color={P.dark} center />
+            </View>
+          )}
+          <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
+              <Text style={[sk.productName, narrow && { fontSize: 15 }]}>{i.name}</Text>
+              <View style={[sk.nameBadge, open && { backgroundColor: '#fff' }]}><Text style={sk.nameBadgeText}>{units}</Text></View>
+            </View>
+            <Text style={sk.productDesc} numberOfLines={1}>{[i.brand, ...desc].filter(Boolean).join(' · ')}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>
+              <View style={[sk.category, open && { backgroundColor: '#fff' }]}><Text style={sk.categoryText}>{type}</Text></View>
+              {i.shop_name && shopSel === 'all' ? <Text style={{ color: P.muted, fontSize: 11, marginLeft: 8 }}>{i.shop_name}</Text> : null}
+            </View>
+          </View>
+          <View style={{ alignItems: 'flex-end', marginRight: 10, maxWidth: narrow ? 125 : 210 }}>
+            <Text style={[sk.priceStrong, narrow && { fontSize: 16 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{rupee(valueOf(g))}</Text>
+            {!narrow && <Text style={sk.priceSmall} numberOfLines={1}>{onePrice ? `${units} × ${rupee(costOf(i))}` : plural(units, 'unit')}</Text>}
+          </View>
+          <View style={[sk.expand, open && { backgroundColor: '#fff' }, narrow && { width: 26, height: 26 }]}>
+            <View style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }}>
+              <FontIcon name="chevron-down" size={narrow ? 14 : 16} color={open ? P.dark : P.muted} center />
+            </View>
+          </View>
+        </TouchableOpacity>
+        {open && (
+          <View style={[sk.details, narrow && { paddingHorizontal: 11, paddingBottom: 11 }]}>
+            <Text style={sk.detailHead}>Stock Items <Text style={{ color: P.muted, fontWeight: '500' }}>({g.rows.length})</Text></Text>
+            {g.rows.map((r, k) => {
+              const sold = r.status === 'sold';
+              return (
+                // one stock item: number, IMEI or quantity, unit (purchase) price, In stock / Sold, trash; tap = the item popup
+                <TouchableOpacity key={r.vkey || r.id} activeOpacity={0.75} onPress={() => view(r)} style={[sk.detailRow, narrow && { padding: 9, gap: 6 }]}>
+                  <View style={[sk.detailNo, narrow && { width: 27, height: 30 }]}><Text style={{ color: P.dark, fontWeight: '700', fontSize: 12 }}>{k + 1}</Text></View>
+                  <View style={{ flex: phone ? 1.6 : 0.6, minWidth: 0 }}>
+                    <Text style={sk.detailSmall}>{phone ? 'IMEI No' : 'Quantity'}</Text>
+                    <Text style={[sk.detailStrong, phone && !r.imei && { color: '#B26A00' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+                      {phone ? (r.imei || 'Not entered') : String(Number(r.qty) || 0)}</Text>
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={sk.detailSmall}>Unit Price</Text>
+                    <Text style={sk.detailStrong} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{rupee(costOf(r))}</Text>
+                  </View>
+                  <View style={[sk.inStock, sold && { backgroundColor: P.dangerSoft }]}>
+                    <View style={[sk.inDot, sold && { backgroundColor: P.danger }]} />
+                    <Text style={[sk.inText, sold && { color: P.danger }]}>{sold ? 'Sold' : 'In stock'}</Text>
+                  </View>
+                  <TouchableOpacity onPress={() => removeUnit(r)} accessibilityLabel={`Remove ${i.name} stock item`} hitSlop={6} style={sk.delete}>
+                    <TrashIcon color={P.danger} size={narrow ? 16 : 18} />
+                  </TouchableOpacity>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+      </View>
+    );
+  };
+  const showAll = () => { setShow('all'); setFilterCat('all'); setFilterSub(null); setQ(''); };
+  const soldEmpty = show === 'sold' && !q;
+  const empty = (
+    <View style={sk.empty}>
+      <View style={sk.emptyIcon}><FontIcon name="box-seam" size={27} color={P.dark} center /></View>
+      <Text style={sk.emptyTitle}>{soldEmpty ? 'No Sold Items Here' : 'No Matching Stock'}</Text>
+      <Text style={sk.emptyText}>{soldEmpty ? 'Sold items will appear here.' : 'Try another search, shop or product type.'}</Text>
+      <TouchableOpacity onPress={showAll} style={sk.emptyButton} accessibilityRole="button"><Text style={sk.emptyButtonText}>Show all stock</Text></TouchableOpacity>
+    </View>
+  );
+  const totalBar = products.length ? (
+    <View style={[sk.totalBar, narrow && { padding: 16, paddingHorizontal: 20 }]}>
+      <View style={{ flex: 1 }}>
+        <Text style={sk.totalLabel}>Total Stock Value</Text>
+        <Text style={sk.totalSmall}>{plural(products.length, 'product')} · {allUnits} units</Text>
+      </View>
+      <Text style={[sk.totalValue, narrow && { fontSize: 18 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{rupee(grand)}</Text>
+    </View>
+  ) : null;
+  const insights = (
+    <View style={sk.insights}>
+      <View style={sk.insightsHead}>
+        <Text style={sk.insightsKicker}>INVENTORY SNAPSHOT</Text>
+        <FontIcon name="box" size={22} color="#fff" center />
+      </View>
+      <View style={{ padding: 20 }}>
+        <Text style={sk.insightsTitle}>Your Stock At A Glance</Text>
+        <View style={sk.snapTotal}>
+          <Text style={{ color: P.muted, fontSize: 12 }}>Current Value</Text>
+          <Text style={sk.snapAmt} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{rupee(grand)}</Text>
+        </View>
+        <View style={sk.catList}>
+          {snap.map(x => (
+            <View key={x.label} style={sk.catRow}>
+              <View style={sk.catIcon}><FontIcon name={x.icon} size={17} color={P.dark} center /></View>
+              <View style={{ flex: 1, marginLeft: 10 }}>
+                <Text style={{ color: P.ink, fontSize: 13, fontWeight: '800' }}>{x.label}</Text>
+                <Text style={{ color: P.muted, fontSize: 11, marginTop: 2 }}>{plural(x.products, 'product')}</Text>
+              </View>
+              <Text style={{ color: P.muted, fontSize: 12 }}>{plural(x.units, 'unit')}</Text>
+            </View>
+          ))}
+        </View>
+        <View style={sk.tip}>
+          <FontIcon name="box-seam" size={18} color={P.primary} center />
+          <View style={{ flex: 1, marginLeft: 9 }}>
+            <Text style={{ color: P.ink, fontSize: 13, fontWeight: '800' }}>Simple stock, smart decisions.</Text>
+            <Text style={{ color: P.muted, fontSize: 11, marginTop: 4 }}>Open any product to see its items, then tap one for its details.</Text>
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+
+  // the Stock item popup: one stock item; pencil = the full edit page (ImportGroup), trash = delete (Yes/No)
+  const viewGroup = viewKey && products.find(g => g.key === viewKey.key);
+  const viewRow = viewGroup && viewGroup.rows.find(r => (r.vkey || `i${r.id}`) === viewKey.vkey);
+  const editGroup = editKey && products.find(g => g.key === editKey.key);
+  const editRow = editGroup && editGroup.rows.find(r => (r.vkey || `i${r.id}`) === editKey.vkey);
+  const popups = (
+    <>
+      {!!viewRow && (
+        <StockItemPopup key={viewRow.vkey} row={viewRow} onClose={() => setViewKey(null)}
+          onEdit={() => { setViewKey(null); setEditKey(viewKey); }}
+          onRemove={() => { setViewKey(null); removeUnit(viewRow); }}
+          onSave={async ({ qty, price }) => { setViewKey(null); await saveFromItem({ [`i${viewRow.id}`]: { qty, price: String(price) } }); }} />
+      )}
+      {!!editRow && (
+        <StockEditPopup key={`e${editRow.vkey}`} row={editRow} onClose={() => setEditKey(null)}
+          onRemove={() => { setEditKey(null); removeUnit(editRow); }}
+          onSave={async patch => { setEditKey(null); await saveFromItem({ [`i${editRow.id}`]: patch }); }} />
+      )}
       {!!openGroup && (
         <ImportGroup items={openRows.map(asRow)} allRows={items.map(asRow)}
           onPatch={saveFromItem} onRemove={removeOne} onClose={() => setOpenKey(null)} title="Stock item" withDate />
       )}
       <Scanner visible={!!scan} want={scan} onClose={() => setScan(null)} hint={HINTS[scan]} accept={accept} onScan={onScanned} />
       <OcrScanner visible={!!ocr} only={ocr === 'search' ? SEARCH_FIELDS : ocr && ocr !== 'all' ? [ocr] : null} anyOne={ocr === 'search'} noEdit={ocr === 'search'} onClose={() => setOcr(null)} onResult={onOcr} />
+    </>
+  );
+
+  const pad = narrow ? { paddingTop: 18, paddingHorizontal: 13, paddingBottom: 24 } : { paddingTop: 34, paddingHorizontal: win.width > 1050 ? 32 : 24, paddingBottom: 28 };
+  if (wide) {
+    // computer: one scroll; the list at the left, the snapshot panel (300 px) at the right
+    return (
+      <View style={sk.screen}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[pad, { width: '100%', maxWidth: 1280, alignSelf: 'center' }]}>
+          {heading}
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              {controls}
+              <View style={{ marginTop: 16 }}>{products.length ? products.map(renderProduct) : empty}</View>
+            </View>
+            <View style={{ width: win.width > 1050 ? 300 : 270, marginLeft: win.width > 1050 ? 22 : 17 }}>{insights}</View>
+          </View>
+        </ScrollView>
+        {totalBar}
+        {popups}
+      </View>
+    );
+  }
+  return (
+    <View style={sk.screen}>
+      <FlatList ref={listRef} data={products} keyExtractor={g => g.key} keyboardShouldPersistTaps="handled" contentContainerStyle={pad}
+        extraData={[expanded, show, shopSel]}
+        ListHeaderComponent={<View style={{ marginBottom: narrow ? 12 : 16 }}>{heading}{controls}</View>}
+        ListEmptyComponent={empty}
+        renderItem={({ item: g, index: n }) => renderProduct(g, n)} />
+      {totalBar}
+      {popups}
     </View>
   );
 }
 
 const sk = StyleSheet.create({
-  totBox: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: G.line, overflow: 'hidden', marginTop: 20, marginBottom: 40 },
-  totHead: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, paddingVertical: 12, paddingLeft: 14, paddingRight: 8 },
-  totTitle: { flex: 1, fontSize: 17, fontWeight: '800', color: G.ink },
-  totAmt: { fontSize: 19, fontWeight: '800', color: G.green, marginRight: 8 },
-  totRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 6 },
-  totK: { fontSize: 15, color: G.ink },
-  totV: { fontSize: 16, fontWeight: '800', color: G.green, backgroundColor: G.greenBg, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 },
-  subRow: { backgroundColor: '#E6F4EA', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10, marginBottom: 8 },
+  screen: { flex: 1, backgroundColor: P.canvas },
+  headRow: { marginBottom: 22 },
+  eyebrow: { color: P.dark, fontSize: 10, fontWeight: '800', letterSpacing: 1.8, marginBottom: 8 },
+  headCopy: { color: P.muted, marginTop: 9, fontSize: 14 },
+  controls: { paddingTop: 19, paddingHorizontal: 20, borderWidth: 1, borderColor: P.line, borderRadius: 15, backgroundColor: P.surface, overflow: 'hidden',
+    shadowColor: P.ink, shadowOpacity: 0.04, shadowRadius: 11, shadowOffset: { width: 0, height: 7 }, elevation: 1 },
+  fLabel: { color: P.ink, fontSize: 12, fontWeight: '700', marginBottom: 7 },
+  search: { flexDirection: 'row', alignItems: 'center', minHeight: 43, borderWidth: 1, borderColor: P.line, borderRadius: 9, paddingLeft: 13, marginBottom: 10 },
+  searchAdd: { width: 43, height: 43, borderRadius: 9, backgroundColor: P.primary, alignItems: 'center', justifyContent: 'center', marginLeft: 8, elevation: 2 },
+  searchInput: { flex: 1, minWidth: 0, fontSize: 14, color: P.ink, paddingVertical: 9, marginLeft: 10 },
+  tab: { minHeight: 35, paddingHorizontal: 14, borderWidth: 1, borderColor: P.line, borderRadius: 999, backgroundColor: P.surface, alignItems: 'center', justifyContent: 'center' },
+  tabOn: { borderColor: P.primary, backgroundColor: P.primary },
+  tabText: { color: P.muted, fontSize: 13, fontWeight: '700' },
+  meta: { flexDirection: 'row', alignItems: 'center', marginTop: 17, marginHorizontal: -20, paddingHorizontal: 20, paddingVertical: 8, borderTopWidth: 1, borderTopColor: P.line, backgroundColor: P.canvas },
+  product: { borderWidth: 1, borderColor: P.line, borderRadius: 14, backgroundColor: P.surface, overflow: 'hidden', marginBottom: 13,
+    shadowColor: P.ink, shadowOpacity: 0.04, shadowRadius: 10, shadowOffset: { width: 0, height: 7 }, elevation: 1 },
+  productOpen: { borderColor: '#B9DDD3' },
+  productBar: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 3, backgroundColor: P.primary, zIndex: 2 },
+  toggle: { flexDirection: 'row', alignItems: 'center', paddingVertical: 19, paddingRight: 19, paddingLeft: 21 },
+  productIcon: { width: 43, height: 43, borderRadius: 11, backgroundColor: P.soft, alignItems: 'center', justifyContent: 'center', marginRight: 14 },
+  productName: { fontSize: 16, fontWeight: '800', color: P.ink, letterSpacing: -0.2, marginRight: 7 },
+  nameBadge: { minWidth: 20, height: 20, paddingHorizontal: 5, borderRadius: 6, backgroundColor: P.soft, alignItems: 'center', justifyContent: 'center' },
+  nameBadgeText: { color: P.dark, fontSize: 11, fontWeight: '800' },
+  productDesc: { color: P.muted, fontSize: 12, marginTop: 4 },
+  category: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 5, backgroundColor: P.soft },
+  categoryText: { color: P.dark, fontSize: 10, fontWeight: '800' },
+  priceStrong: { color: P.dark, fontSize: 18, fontWeight: '800', letterSpacing: -0.45 },
+  priceSmall: { color: P.muted, fontSize: 10, marginTop: 5 },
+  expand: { width: 29, height: 29, borderRadius: 8, backgroundColor: P.canvas, alignItems: 'center', justifyContent: 'center' },
+  details: { paddingHorizontal: 18, paddingBottom: 17, backgroundColor: P.surface },
+  detailHead: { fontSize: 13, fontWeight: '800', color: P.ink, paddingTop: 14, paddingBottom: 11, paddingHorizontal: 2 },
+  detailRow: { flexDirection: 'row', alignItems: 'center', gap: 15, padding: 13, borderWidth: 1, borderColor: P.line, borderRadius: 10, backgroundColor: P.canvas, marginBottom: 8 },
+  detailNo: { width: 32, height: 32, borderRadius: 8, backgroundColor: P.soft, alignItems: 'center', justifyContent: 'center' },
+  detailSmall: { color: P.muted, fontSize: 10 },
+  detailStrong: { color: P.ink, fontSize: 13, fontWeight: '800', marginTop: 3 },
+  inStock: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, paddingHorizontal: 8, borderRadius: 7, backgroundColor: P.soft },
+  inDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: P.primary, marginRight: 5 },
+  inText: { color: P.dark, fontSize: 11, fontWeight: '800' },
+  delete: { width: 30, height: 32, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  totalBar: { flexDirection: 'row', alignItems: 'center', paddingVertical: 16, paddingHorizontal: 22, backgroundColor: P.navy },
+  totalLabel: { color: '#fff', fontSize: 14, fontWeight: '800' },
+  totalSmall: { color: 'rgba(255,255,255,0.68)', fontSize: 11, marginTop: 4 },
+  totalValue: { color: '#fff', fontSize: 22, fontWeight: '800', letterSpacing: -0.6, marginLeft: 12, maxWidth: 230 },
+  empty: { alignItems: 'center', paddingVertical: 42, paddingHorizontal: 20, borderWidth: 1, borderStyle: 'dashed', borderColor: '#A9D3C7', borderRadius: 14, backgroundColor: P.surface, marginBottom: 13 },
+  emptyIcon: { width: 56, height: 56, borderRadius: 14, backgroundColor: P.soft, alignItems: 'center', justifyContent: 'center' },
+  emptyTitle: { marginTop: 15, fontSize: 17, fontWeight: '800', color: P.ink },
+  emptyText: { marginTop: 7, color: P.muted, fontSize: 13, textAlign: 'center' },
+  emptyButton: { marginTop: 17, paddingVertical: 9, paddingHorizontal: 14, borderRadius: 8, backgroundColor: P.primary },
+  emptyButtonText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  insights: { borderWidth: 1, borderColor: P.line, borderRadius: 15, backgroundColor: P.surface, overflow: 'hidden',
+    shadowColor: P.ink, shadowOpacity: 0.06, shadowRadius: 14, shadowOffset: { width: 0, height: 10 }, elevation: 2 },
+  insightsHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 21, backgroundColor: P.navy },
+  insightsKicker: { color: '#fff', fontSize: 10, fontWeight: '800', letterSpacing: 1.4 },
+  insightsTitle: { fontSize: 17, fontWeight: '800', color: P.ink, letterSpacing: -0.3 },
+  snapTotal: { marginTop: 18, padding: 15, borderRadius: 10, backgroundColor: P.soft },
+  snapAmt: { marginTop: 5, color: P.dark, fontSize: 22, fontWeight: '800', letterSpacing: -0.7 },
+  catList: { paddingVertical: 19, gap: 13, borderBottomWidth: 1, borderBottomColor: P.line },
+  catRow: { flexDirection: 'row', alignItems: 'center' },
+  catIcon: { width: 35, height: 35, borderRadius: 9, backgroundColor: P.canvas, alignItems: 'center', justifyContent: 'center' },
+  tip: { flexDirection: 'row', alignItems: 'flex-start', paddingTop: 18 },
+  // accessory type row and the add / edit form
+  subRow: { backgroundColor: '#E6F4EA', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10 },
   accHead: { flexDirection: 'row', alignItems: 'center', minHeight: 28 },
   subLabel: { fontSize: 15, fontWeight: '700', color: '#14213D' },
   subChev: { fontSize: 16, color: '#0E5A3C', paddingHorizontal: 6 },
@@ -622,28 +821,4 @@ const sk = StyleSheet.create({
   formTitle: { flex: 1, fontSize: 18, fontWeight: '800', color: G.ink },
   cancelBtn: { paddingHorizontal: 10, paddingVertical: 4 },
   cancelX: { color: C.btn, fontSize: 24, fontWeight: '800' },
-  search: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderWidth: 1, borderColor: C.btn, borderRadius: 8, paddingLeft: 12, marginBottom: 12 },
-  countBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, borderRadius: 8, paddingLeft: 14, paddingRight: 6, paddingTop: 8, marginBottom: 10 },
-  card: { backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: G.line, padding: 14, marginBottom: 12, elevation: 1 },
-  title: { flex: 1, fontSize: 18, fontWeight: '800', color: G.ink, marginRight: 8 },
-  badge: { backgroundColor: G.greenBg, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 2, marginLeft: 8 },
-  icon: { paddingHorizontal: 8, paddingVertical: 2, alignItems: 'center', justifyContent: 'center' },
-  totalCell: { flex: 1.6, backgroundColor: G.greenBg, borderTopRightRadius: 8, borderBottomRightRadius: 8, marginVertical: -8, paddingVertical: 8 },
-  group: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: G.line, marginBottom: 12, overflow: 'hidden', elevation: 1 },
-  groupHead: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, padding: 14, borderLeftWidth: 5, borderLeftColor: G.green },
-  unitsPill: { backgroundColor: G.greenBg, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 5, marginLeft: 8 },
-  groupCost: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.soft, borderRadius: 10, padding: 12, marginBottom: 10 },
-  subHead: { backgroundColor: G.head, paddingHorizontal: 14, paddingVertical: 10 },
-  groupTotal: { fontSize: 20, fontWeight: '800', color: '#1B7A3E', maxWidth: 150, marginRight: 4 },
-  itemsBox: { borderWidth: 1, borderColor: G.line, borderRadius: 10, overflow: 'hidden' },
-  unit: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderColor: G.line, paddingVertical: 12, paddingHorizontal: 10, backgroundColor: '#fff' },
-  unitNo: { width: 40, alignItems: 'center', backgroundColor: G.greenBg, borderRadius: 8, paddingVertical: 6, marginRight: 10 },
-  chip: { alignSelf: 'flex-start', backgroundColor: G.greenBg, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 2, marginTop: 6 },
-  status: { backgroundColor: '#DDF3E2', borderRadius: 10, paddingVertical: 6, marginLeft: 6, width: 84, alignItems: 'center' },
-  strip: { flexDirection: 'row', backgroundColor: '#F2F5F3', borderRadius: 8, marginTop: 10, paddingVertical: 8 },
-  cell: { paddingHorizontal: 7 },
-  cellLine: { borderLeftWidth: 1, borderColor: G.line },
-  cellLabel: { color: G.mute, fontSize: 13 },
-  cellValue: { color: G.ink, fontSize: 15, fontWeight: '800', marginTop: 2 },
-  delete: { flex: 1, borderWidth: 1, borderColor: C.warn, backgroundColor: '#FDECEA', borderRadius: 6, alignItems: 'center', justifyContent: 'center', paddingVertical: 9 },
 });

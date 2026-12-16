@@ -51,16 +51,6 @@ const purchaseDetailOptions = ({navigation}) => ({
 
 const BackToProducts = ({navigation}) => <BackButton onPress={() => navigation.navigate('Products')} />;
 
-// Stock: a + at the top right opens the form to add new stock
-const AddStock = ({navigation}) => (
-  <TouchableOpacity
-    onPress={() => navigation.navigate('Stock', {add: Date.now()})}
-    accessibilityLabel="Add new stock"
-    style={st.add}>
-    <Text style={st.addText}>+</Text>
-  </TouchableOpacity>
-);
-
 // Customer invoice details and its PDF view: a back arrow, the invoice number, and the actions at the right
 const BackArrow = ({onPress}) => <BackButton onPress={onPress} />;
 const fail = e => Alert.alert('Invoice PDF', String((e && e.message) || e));
@@ -127,16 +117,19 @@ const invoicePdfOptions = ({navigation, route}) => ({
 // Home draws its own top bar and, on a computer, the menu as a sidebar (Yamuna's design, 2026-12-13; HomeScreen.js)
 const homeOptions = {headerShown: false};
 // New bill (Yamuna's billing design, 2026-12-13): white top bar, ☰, "ShopBill." | "Billing workspace"
-const BillTitle = () => {
+// the white top bar title: "ShopBill." | "<page> Workspace" (Billing, and Stock since 2026-12-16)
+const WorkTitle = ({label, name}) => {
   const {width} = useWindowDimensions();
   return (
     <View style={st.billTitle}>
-      <Brand size={width < 600 ? 23 : 25} />
+      <Brand size={width < 600 ? 23 : 25} text={name} />
       {width >= 600 && <View style={st.billDivider} />}
-      {width >= 600 && <Text style={st.billWork}>Billing Workspace</Text>}
+      {width >= 600 && <Text style={st.billWork}>{label}</Text>}
     </View>
   );
 };
+const BillTitle = () => <WorkTitle label="Billing Workspace" />;
+const StockTitle = () => <WorkTitle name="Stock" label="Inventory Workspace" />;
 const billOptions = ({navigation, route}) => ({
   headerStyle: {backgroundColor: '#FFFFFF', borderBottomWidth: 1, borderBottomColor: '#D8E4E1'},
   headerShadowVisible: false,
@@ -149,19 +142,19 @@ const logOptions = ({navigation}) => ({
   headerLeft: () => <BackArrow onPress={() => navigation.navigate('Home')} />,
 });
 
-const stockOptions = ({navigation}) => ({
-  headerRight: () => <AddStock navigation={navigation} />,
-});
+// Stock (design 2026-12-16): the same white top bar as Billing, "Inventory Workspace"; the page has its own Add item button
+const stockOptions = ({navigation, route}) => ({...billOptions({navigation, route}), headerTitle: StockTitle});
 
-// Stock transfer: the new-transfer form and one transfer's details go back to the history
-const newTransferOptions = ({navigation}) => ({
-  title: 'New Stock Transfer',
+// Stock transfer (design 2026-12-16): the white top bar "ShopBill." | "Stock Transfer"; the new-transfer form and
+// one transfer's details have "‹ Back" to the history
+const TransferTitle = () => <WorkTitle name="Stock Transfer" label="Inventory Workspace" />;
+const transferOptions = ({navigation, route}) => ({...billOptions({navigation, route}), headerTitle: TransferTitle});
+const newTransferOptions = ({navigation, route}) => ({
+  ...billOptions({navigation, route}),
+  headerTitle: TransferTitle,
   headerLeft: () => <BackArrow onPress={() => navigation.navigate('Transfers')} />,
 });
-const transferDetailOptions = ({navigation, route}) => ({
-  title: route.params?.number || 'Stock Transfer',
-  headerLeft: () => <BackArrow onPress={() => navigation.navigate('Transfers')} />,
-});
+const transferDetailOptions = newTransferOptions;
 
 const productDetailOptions = ({navigation}) => ({
   title: 'Product',
@@ -251,7 +244,7 @@ export default function App() {
         <Tab.Screen
           name="Transfers"
           component={TransfersScreen}
-          options={{title: 'Stock Transfer'}}
+          options={transferOptions}
         />
         <Tab.Screen
           name="NewTransfer"

@@ -1,86 +1,107 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, BackHandler, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { AccessibilityInfo, Alert, Animated, BackHandler, FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { createTransfer, db } from '../db';
-import { fmtInput, fmtShow, parseInput } from '../dt';
+import { fmtInput, parseInput } from '../dt';
 import { catLabel, isUnitItem } from '../catalog';
-import { G } from '../InvoiceUI';
 import { useShop } from '../useShop';
-import { Btn, Chip, DateTimeField, Dropdown, s, C, SearchBox, titleCase } from '../ui';
+import Calendar, { CalendarIcon } from '../Calendar';
 import { logAct } from '../activityLog';
+import { BottomBar, Btn, C, Chips, Empty, Heading, Icon, InfoNote, ItemsCard, SearchField, ShopSelect, SummaryAside, TransferSlip, WIDE, fmtWhen, plural, t as ui } from '../TransferUI';
 
-// New stock transfer in three steps, then the result:
-//  1 Shops: From shop and To shop (never the same) and the transfer date;
-//  2 Products: only the From shop's stock. Phones / TVs: tick each IMEI / serial number (or use - / +);
-//    accessories: - / + up to the quantity available;
-//  3 Review: shops, items, quantities, total units and remarks; Create Transfer (createTransfer in db.js, one transaction);
-//  4 Done: the transfer number and a summary.
-const STEPS = ['Shops', 'Products', 'Review'];
+// New stock transfer (Yamuna's design "Stock Transfer", 2026-12-16), three steps on one page with a delivery track
+// (a truck moves along the rail): 1 Shops: From / To (never the same, ⇅ swaps) and the date and time;
+// 2 Products: only the From shop's stock; phones / TVs: tick each IMEI / serial (or − / +), the others − / + up to
+// what is there; 3 Review: transfer slip, items, remarks; Create transfer (createTransfer in db.js, one transaction).
+// Then the result. Phone: Back / Next in a bar fixed at the bottom; computer: a summary at the right.
+const STEPS = [{ label: 'Shops', icon: 'shop' }, { label: 'Products', icon: 'box-seam' }, { label: 'Review', icon: 'journal-text' }];
 const TYPES = [['all', 'All'], ['phone', 'Phones'], ['tv', 'TVs'], ['accessory', 'Accessories'], ['other', 'Others']];
 const typeOf = c => (c === 'phone' || c === 'tv' || c === 'accessory' ? c : 'other');
+const unitText = r => (r.imei ? `IMEI ${r.imei}` : r.serial ? `S/N ${r.serial}` : `Item #${r.id}`);
 
-const Stepper = ({ step }) => (
-  <View style={st.stepper}>
-    {STEPS.map((t, i) => (
-      <React.Fragment key={t}>
-        {i > 0 && <View style={[st.stepLine, step > i && { backgroundColor: C.btn }]} />}
-        <View style={[st.stepDot, step >= i + 1 && { backgroundColor: C.btn, borderColor: C.btn }]}>
-          <Text style={{ color: step >= i + 1 ? '#fff' : C.mute, fontWeight: '800', fontSize: 12 }}>{i + 1}</Text>
+function DeliveryTrack({ step, notes, onStep }) {
+  const [railWidth, setRailWidth] = useState(0);
+  const at = useRef(new Animated.Value(step)).current;
+  const still = useRef(false);
+  useEffect(() => { AccessibilityInfo.isReduceMotionEnabled().then(v => { still.current = !!v; }).catch(() => {}); }, []);
+  useEffect(() => { Animated.timing(at, { toValue: step, duration: still.current ? 0 : 400, useNativeDriver: false }).start(); }, [at, step]);
+  const travel = at.interpolate({ inputRange: [0, 2], outputRange: [0, railWidth] });
+  return (
+    <View style={st.track} accessibilityLabel="Transfer steps">
+      <View style={st.railWrap}>
+        <View style={st.rail} onLayout={e => setRailWidth(e.nativeEvent.layout.width)}>
+          <Animated.View style={[st.railFill, { width: travel }]} />
+          {[0, 1, 2].map(i => <View key={i} style={[st.railDot, { left: `${i * 50}%` }, i < step && st.railDotDone]} />)}
+          <Animated.View style={[st.truck, { left: travel }]}><Icon name="truck" size={17} color={C.onDark} /></Animated.View>
         </View>
-        <Text style={[st.stepT, step === i + 1 && { color: C.ink, fontWeight: '800' }]}>{t}</Text>
-      </React.Fragment>
-    ))}
-  </View>
-);
+      </View>
+      <View style={{ flexDirection: 'row', gap: 6 }}>
+        {STEPS.map((x, i) => {
+          const done = i < step, cur = i === step;
+          return (
+            <Pressable key={x.label} accessibilityRole="button" accessibilityLabel={`Step ${i + 1}: ${x.label}, ${notes[i]}`}
+              accessibilityState={{ selected: cur, disabled: i > step }} disabled={i > step} onPress={() => onStep(i)}
+              style={[st.stop, cur && { backgroundColor: C.primarySoft }, i > step && { opacity: 0.6 }]}>
+              <View style={[st.stopIcon, done && { backgroundColor: C.primarySoft }, cur && { backgroundColor: C.primaryDark }]}>
+                <Icon name={done ? 'check' : x.icon} size={15} color={cur ? C.onDark : done ? C.primaryDark : C.muted} />
+              </View>
+              <Text style={[st.stopLabel, (done || cur) && { color: C.ink }]}>{x.label}</Text>
+              <Text numberOfLines={1} style={[st.stopNote, cur && { color: C.primaryDark }]}>{notes[i]}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
 
-const Check = ({ on }) => (
-  <View style={[st.check, on && { backgroundColor: C.btn, borderColor: C.btn }]}>
-    {on && <Text style={{ color: '#fff', fontWeight: '900', fontSize: 13, lineHeight: 15 }}>{'✓'}</Text>}
-  </View>
-);
-
-const Stepper2 = ({ value, max, onMinus, onPlus }) => (
-  <View style={st.qtyBox}>
-    <TouchableOpacity onPress={onMinus} disabled={value <= 0} hitSlop={6} style={st.qtyBtn}>
-      <Text style={[st.qtyPm, value <= 0 && { color: '#B8C2BE' }]}>{'−'}</Text>
-    </TouchableOpacity>
-    <Text style={st.qtyV}>{value}</Text>
-    <TouchableOpacity onPress={onPlus} disabled={value >= max} hitSlop={6} style={st.qtyBtn}>
-      <Text style={[st.qtyPm, value >= max && { color: '#B8C2BE' }]}>+</Text>
-    </TouchableOpacity>
+const Stepper = ({ title, value, max, onMinus, onPlus }) => (
+  <View style={st.stepper} accessibilityLabel={`Quantity for ${title}: ${value}`}>
+    <Pressable accessibilityRole="button" accessibilityLabel={`Decrease ${title}`} disabled={value <= 0} onPress={onMinus} style={[st.stepBtn, value <= 0 && { opacity: 0.35 }]}>
+      <Icon name="minus" size={15} color={C.ink} />
+    </Pressable>
+    <Text style={st.stepValue}>{value}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={`Increase ${title}`} disabled={value >= max} onPress={onPlus} style={[st.stepBtn, value >= max && { opacity: 0.35 }]}>
+      <Icon name="plus" size={15} color={C.ink} />
+    </Pressable>
   </View>
 );
 
 export default function NewTransferScreen({ navigation, route }) {
+  const { width } = useWindowDimensions();
+  const wide = width >= WIDE;
   const { shops, shop } = useShop();
-  const [step, setStep] = useState(1);
+  const [step, setStep] = useState(0); // 0 Shops, 1 Products, 2 Review, 3 done
   const [from, setFrom] = useState(null);
   const [to, setTo] = useState(null);
   const [date, setDate] = useState(fmtInput());
+  const [cal, setCal] = useState(false);
   const [remarks, setRemarks] = useState('');
   const [stock, setStock] = useState([]);
   const [q, setQ] = useState('');
   const [type, setType] = useState('all');
   const [picked, setPicked] = useState({}); // phones / TVs: { inventory id: true }
   const [qtys, setQtys] = useState({});     // accessories and others: { group key: qty }
-  const [openKey, setOpenKey] = useState(null); // the phone / TV model whose IMEI list is open
   const [done, setDone] = useState(null);
   const busy = useRef(false);
   const [saving, setSaving] = useState(false);
+  const list = useRef(null);
 
   // a fresh form each time "New stock transfer" is tapped
   const at = route.params && route.params.at;
   useEffect(() => {
-    setStep(1); setTo(null); setDate(fmtInput()); setRemarks(''); setQ(''); setType('all');
-    setPicked({}); setQtys({}); setOpenKey(null); setDone(null); setFrom(null);
+    setStep(0); setTo(null); setDate(fmtInput()); setRemarks(''); setQ(''); setType('all');
+    setPicked({}); setQtys({}); setDone(null); setFrom(null);
   }, [at]);
   useEffect(() => { if (from == null && shop) setFrom(shop.id); }, [from, shop]);
+  // the To shop: the first other shop
+  useEffect(() => { if (to == null && from != null) { const o = shops.find(x => x.id !== from); if (o) setTo(o.id); } }, [to, from, shops]);
 
   // the From shop's stock (a new From shop clears what was chosen)
   useEffect(() => {
-    if (!from) return;
+    if (!from) return undefined;
     let live = true;
-    setPicked({}); setQtys({}); setOpenKey(null);
+    setPicked({}); setQtys({});
     db().then(d => d.getAllAsync(
       "SELECT i.*, p.ean AS ean FROM inventory i LEFT JOIN products p ON p.id=i.product_id WHERE i.shop_id=? AND i.status='in_stock' AND i.qty>0 ORDER BY i.name, i.id",
       [from])).then(r => live && setStock(r));
@@ -91,16 +112,16 @@ export default function NewTransferScreen({ navigation, route }) {
   const groups = useMemo(() => {
     const m = new Map();
     for (const r of stock) {
-      // by model name (some units of a model may be linked to a product record and some not)
       const k = `${r.category || 'phone'}|${String(r.name || '').trim().toLowerCase()}|${r.subcategory || ''}|${isUnitItem(r) ? 'u' : 'q'}`;
       if (!m.has(k)) m.set(k, { key: k, name: r.name, category: r.category || 'phone', subcategory: r.subcategory, brand: r.brand, unit: isUnitItem(r), rows: [] });
       m.get(k).rows.push(r);
     }
-    return [...m.values()].map(g => ({ ...g, avail: g.rows.reduce((t, r) => t + (r.qty || 0), 0) }));
+    return [...m.values()].map(g => ({ ...g, avail: g.rows.reduce((n, r) => n + (r.qty || 0), 0) }));
   }, [stock]);
   const chosenOf = g => (g.unit ? g.rows.filter(r => picked[r.id]).length : qtys[g.key] || 0);
   const chosen = groups.filter(g => chosenOf(g) > 0);
-  const units = chosen.reduce((t, g) => t + chosenOf(g), 0);
+  const units = chosen.reduce((n, g) => n + chosenOf(g), 0);
+  const labelOf = g => (g.category === 'accessory' ? g.subcategory || 'Accessory' : catLabel(g.category));
 
   const ql = q.trim().toLowerCase();
   const shown = groups.filter(g => (type === 'all' || typeOf(g.category) === type)
@@ -111,23 +132,28 @@ export default function NewTransferScreen({ navigation, route }) {
     if (!g.unit) return setQtys(x => ({ ...x, [g.key]: Math.min(g.avail, (x[g.key] || 0) + 1) }));
     const next = g.rows.find(r => !picked[r.id]);
     if (next) setPicked(x => ({ ...x, [next.id]: true }));
+    return undefined;
   };
   const minus = g => {
     if (!g.unit) return setQtys(x => ({ ...x, [g.key]: Math.max(0, (x[g.key] || 0) - 1) }));
     const last = [...g.rows].reverse().find(r => picked[r.id]);
     if (last) setPicked(x => { const y = { ...x }; delete y[last.id]; return y; });
+    return undefined;
   };
+  const clearGroup = g => (g.unit ? setPicked(x => { const y = { ...x }; g.rows.forEach(r => delete y[r.id]); return y; }) : setQtys(x => ({ ...x, [g.key]: 0 })));
   const toggleUnit = id => setPicked(x => { const y = { ...x }; if (y[id]) delete y[id]; else y[id] = true; return y; });
 
   const shopName = id => (shops.find(x => x.id === id) || {}).name || '-';
-  const next1 = () => {
-    if (!from) return Alert.alert('Choose the From shop');
-    if (!to) return Alert.alert('Choose the To shop');
-    if (from === to) return Alert.alert('Choose two different shops', 'The From shop and the To shop cannot be the same.');
-    if (!parseInput(date)) return Alert.alert('Check the transfer date', 'Use the format YYYY-MM-DD HH:mm, for example 2026-12-07 14:30.');
-    setStep(2);
-  };
-  const next2 = () => (chosen.length ? setStep(3) : Alert.alert('Choose items', 'Pick at least one item to transfer.'));
+  const shopOpts = shops.map(x => ({ value: x.id, label: x.name }));
+  const iso = parseInput(date);
+  const shopsOk = from != null && to != null && from !== to;
+  const canNext = step === 0 ? shopsOk && !!iso : units > 0;
+  const summaryLine = `${plural(chosen.length, 'product')} · ${plural(units, 'unit')}`;
+  const notes = [step > 0 ? 'Chosen' : 'Where from & to', units > 0 ? plural(units, 'unit') : 'What to move', step === 2 ? 'Check & confirm' : 'Last look'];
+
+  const goTo = n => { setStep(n); if (list.current) list.current.scrollToOffset({ offset: 0, animated: false }); };
+  const changeFrom = v => { if (v === to) setTo(from); setFrom(v); setQ(''); setType('all'); };
+  const swap = () => { setFrom(to); setTo(from); setQ(''); setType('all'); };
 
   const create = async () => {
     if (busy.current) return; // one tap = one transfer
@@ -141,11 +167,10 @@ export default function NewTransferScreen({ navigation, route }) {
           for (const r of g.rows) { if (left <= 0) break; const n = Math.min(left, r.qty); items.push({ id: r.id, qty: n }); left -= n; }
         }
       }
-      const iso = parseInput(date);
-      const res = await createTransfer({ fromShop: from, toShop: to, date: iso, remarks, items });
+      const res = await createTransfer({ fromShop: from, toShop: to, date: iso, remarks: remarks.trim(), items });
       await logAct('Stock transfer', `Created transfer ${res && res.number ? res.number : ''}, ${shopName(from)} to ${shopName(to)}, ${units} unit(s)`);
       setDone({ ...res, from: shopName(from), to: shopName(to), products: chosen.length, units, date: iso });
-      setStep(4);
+      setStep(3);
     } catch (e) {
       Alert.alert('Transfer not saved', `${String((e && e.message) || e)}\n\nNothing was moved.`);
     } finally {
@@ -156,162 +181,207 @@ export default function NewTransferScreen({ navigation, route }) {
   // the phone's back button: one step back, or to the history
   useFocusEffect(useCallback(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (step === 2 || step === 3) setStep(step - 1); else navigation.navigate('Transfers');
+      if (step === 1 || step === 2) setStep(step - 1); else navigation.navigate('Transfers');
       return true;
     });
     return () => sub.remove();
   }, [step, navigation]));
 
-  if (step === 4 && done) {
+  if (step === 3 && done) {
     return (
-      <ScrollView style={s.screen} contentContainerStyle={{ alignItems: 'stretch', paddingBottom: 30 }}>
-        <View style={{ alignItems: 'center', marginTop: 20 }}>
-          <View style={st.tick}><Text style={{ color: '#fff', fontSize: 44, fontWeight: '900' }}>{'✓'}</Text></View>
+      <ScrollView style={{ flex: 1, backgroundColor: C.canvas }} contentContainerStyle={[st.content, wide && st.contentWide, { gap: 14, paddingBottom: 30 }]}>
+        <View style={{ alignItems: 'center', marginTop: 10 }}>
+          <View style={st.tick}><Icon name="check" size={40} color={C.onDark} /></View>
           <Text style={st.doneT}>Stock Transfer Created</Text>
-          <Text style={s.mute}>Transfer No.</Text>
           <View style={st.noBox}><Text style={st.noT}>{done.number}</Text></View>
         </View>
-        <View style={st.box}>
-          {[['From shop', done.from], ['To shop', done.to], ['Total products', String(done.products)], ['Total quantity', `${done.units} unit(s)`],
-            ['Transfer date', fmtShow(done.date)], ['Status', 'Completed']].map(([k, v]) => (
-            <View key={k} style={[st.kv, k === 'Status' && { borderBottomWidth: 0 }]}><Text style={st.k}>{titleCase(k)}</Text><Text style={[st.v, k === 'Status' && { color: G.green }]}>{v}</Text></View>
-          ))}
-        </View>
-        <Btn title="View Transfer Details" onPress={() => navigation.navigate('TransferDetail', { id: done.id, number: done.number })} style={{ marginBottom: 10 }} />
-        <Btn title="Create Another Transfer" kind="ghost" onPress={() => navigation.navigate('NewTransfer', { at: Date.now() })} style={{ marginBottom: 10 }} />
-        <Btn title="Go to Transfer History" kind="ghost" onPress={() => navigation.navigate('Transfers')} />
+        <TransferSlip when={done.date} from={done.from} to={done.to} status="Completed"
+          fromNote={`${plural(done.units, 'unit')} sent`} moveNote={`${plural(done.products, 'product')} · ${plural(done.units, 'unit')} moved`} toNote={`${plural(done.units, 'unit')} received`} />
+        <Btn label="View transfer details" onPress={() => navigation.navigate('TransferDetail', { id: done.id, number: done.number })} />
+        <Btn label="Create another transfer" kind="ghost" onPress={() => navigation.navigate('NewTransfer', { at: Date.now() })} />
+        <Btn label="Go to transfer history" kind="ghost" onPress={() => navigation.navigate('Transfers')} />
       </ScrollView>
     );
   }
 
-  return (
-    <View style={s.screen}>
-      <Stepper step={step} />
-      {step === 1 && (
-        <ScrollView keyboardShouldPersistTaps="handled">
-          <Dropdown label="From shop *" value={from} options={shops.map(x => ({ id: x.id, label: x.name }))} onSelect={v => { setFrom(v); if (v === to) setTo(null); }} />
-          <Dropdown label="To shop *" value={to} options={shops.filter(x => x.id !== from).map(x => ({ id: x.id, label: x.name }))} onSelect={setTo} />
-          {shops.length < 2 && <Text style={[st.info, { color: C.warn, backgroundColor: '#FDECEA' }]}>Add a second shop under Shop to transfer stock.</Text>}
-          <DateTimeField label="Transfer date and time" value={date} onChange={setDate} />
-          <Text style={st.info}>{'ⓘ'}  Only the stock that is in the From shop is shown in the next step.</Text>
-          <Btn title="Next" onPress={next1} style={{ marginTop: 12 }} />
-        </ScrollView>
-      )}
-      {step === 2 && (
-        <View style={{ flex: 1 }}>
-          <SearchBox style={{ marginBottom: 8 }} value={q} onChangeText={setQ} placeholder="Search product, brand, EAN or IMEI" />
+  const buttons = (
+    <>
+      {step > 0 ? <Btn label="Back" kind="ghost" onPress={() => goTo(step - 1)} /> : null}
+      {step < 2
+        ? <Btn label="Next" iconRight="arrow-right" disabled={!canNext} onPress={() => goTo(step + 1)} style={wide ? { minWidth: 150 } : { flex: 1 }} />
+        : <Btn label={saving ? 'Saving...' : 'Create transfer'} disabled={saving} onPress={create} style={wide ? { minWidth: 180 } : { flex: 1 }} />}
+    </>
+  );
+
+  const header = (
+    <View style={{ gap: 14, marginBottom: 12 }}>
+      <View>
+        <Heading wide={wide} eyebrow="MOVE STOCK BETWEEN SHOPS" title="New Transfer" copy="Pick the shops, choose the items, then confirm." />
+        <DeliveryTrack step={step} notes={notes} onStep={goTo} />
+      </View>
+
+      {step === 0 && (
+        <View style={st.panel}>
+          <ShopSelect label="From Shop" value={from} options={shopOpts} onChange={changeFrom}
+            hint={`${plural(groups.length, 'product')} in stock here`} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Swap shops" onPress={swap} style={st.swap}>
+            <Icon name="swap" size={18} color={C.primaryDark} />
+          </Pressable>
+          <ShopSelect label="To Shop" value={to} options={shopOpts} onChange={setTo} hint="Receives the stock" />
+          {shops.length < 2 ? <Text style={st.error}>Add a second shop under Shop to transfer stock.</Text>
+            : !shopsOk ? <Text accessibilityRole="alert" style={st.error}>Choose two different shops.</Text> : null}
           <View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 8, flexGrow: 0 }}>
-              {TYPES.filter(([id]) => id === 'all' || counts[id]).map(([id, label]) => <Chip key={id} title={`${label} (${counts[id]})`} on={type === id} onPress={() => setType(id)} />)}
-            </ScrollView>
+            <Text style={ui.label}>Transfer Date And Time</Text>
+            <View style={ui.field}>
+              <TextInput accessibilityLabel="Transfer date and time" value={date} onChangeText={setDate} placeholder="YYYY-MM-DD HH:mm"
+                placeholderTextColor={C.muted} autoCorrect={false} style={ui.fieldInput} />
+              <Pressable accessibilityRole="button" accessibilityLabel="Open the calendar" onPress={() => setCal(true)} style={st.calBtn}>
+                <CalendarIcon color={C.primaryDark} size={20} />
+              </Pressable>
+            </View>
+            {iso ? <Text style={ui.hint}>{fmtWhen(iso)}</Text>
+              : <Text accessibilityRole="alert" style={st.error}>Type the date as YYYY-MM-DD HH:mm, for example 2026-12-16 17:00.</Text>}
           </View>
-          <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
-            {!shown.length && <Text style={[s.mute, { padding: 12 }]}>{groups.length ? 'Nothing matches.' : `No stock in ${shopName(from)}.`}</Text>}
-            {shown.map(g => {
-              const n = chosenOf(g), open = openKey === g.key;
-              const sub = [g.brand, g.category === 'accessory' ? g.subcategory : catLabel(g.category)].filter(Boolean).join(' • ');
-              return (
-                <View key={g.key} style={[st.card, n > 0 && { borderColor: C.btn }]}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }} activeOpacity={0.7}
-                      onPress={() => (g.unit ? setOpenKey(open ? null : g.key) : n ? setQtys(x => ({ ...x, [g.key]: 0 })) : plus(g))}>
-                      <Check on={n > 0} />
-                      <View style={{ flex: 1, marginLeft: 10 }}>
-                        <Text style={st.name}>{g.name}</Text>
-                        {!!sub && <Text style={s.mute}>{sub}</Text>}
-                        <Text style={s.mute}>Available: <Text style={{ color: C.ink, fontWeight: '700' }}>{g.avail}</Text>{g.unit ? `  ${open ? '▾' : '▸'} ${g.category === 'phone' ? 'IMEIs' : 'serial numbers'}` : ''}</Text>
-                      </View>
-                    </TouchableOpacity>
-                    <Stepper2 value={n} max={g.avail} onMinus={() => minus(g)} onPlus={() => plus(g)} />
-                  </View>
-                  {g.unit && open && (
-                    <View style={st.units}>
-                      {g.rows.map(r => (
-                        <TouchableOpacity key={r.id} style={st.unit} onPress={() => toggleUnit(r.id)}>
-                          <Check on={!!picked[r.id]} />
-                          <Text style={{ marginLeft: 10, color: C.ink, flex: 1 }}>
-                            {r.imei ? `IMEI ${r.imei}${r.imei2 ? ` / ${r.imei2}` : ''}` : r.serial ? `S/N ${r.serial}` : `Item #${r.id}`}
-                          </Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-                  )}
-                </View>
-              );
-            })}
-          </ScrollView>
-          <Text style={st.sel}>Selected: {chosen.length} product(s) {'•'} {units} unit(s)</Text>
-          <View style={s.row}>
-            <Btn title="Back" kind="ghost" onPress={() => setStep(1)} style={{ flex: 1, marginRight: 8 }} />
-            <Btn title="Next" onPress={next2} style={{ flex: 2 }} />
+          <InfoNote>Only stock in the From shop is shown in the next step.</InfoNote>
+        </View>
+      )}
+
+      {step === 1 && (
+        <View style={{ gap: 12 }}>
+          <SearchField label="Search stock to transfer" value={q} onChangeText={setQ} placeholder="Search product, brand, IMEI or serial" />
+          <Chips label="Product type" value={type} onChange={setType}
+            options={TYPES.filter(([id]) => id === 'all' || counts[id]).map(([id, l]) => ({ key: id, label: `${l} (${counts[id]})` }))} />
+        </View>
+      )}
+
+      {step === 2 && (
+        <View style={{ gap: 14 }}>
+          <TransferSlip when={iso} from={shopName(from)} to={shopName(to)}
+            fromNote={`${plural(units, 'unit')} going out`} moveNote={`${summaryLine} on the move`} toNote={`${plural(units, 'unit')} coming in`} />
+          <ItemsCard title="Transfer Items" totalUnits={units}
+            rows={chosen.map(g => ({
+              key: g.key, name: g.name, quantity: chosenOf(g),
+              detail: g.unit ? g.rows.filter(r => picked[r.id]).map(unitText).join(', ') : [g.brand, labelOf(g)].filter(Boolean).join(' · '),
+            }))} />
+          <View>
+            <Text style={ui.label}>Remarks (Optional)</Text>
+            <TextInput accessibilityLabel="Remarks (optional)" value={remarks} onChangeText={setRemarks} placeholder="e.g. Balancing stock between shops"
+              placeholderTextColor={C.muted} multiline numberOfLines={3} textAlignVertical="top" style={st.remarks} />
           </View>
         </View>
       )}
-      {step === 3 && (
-        <ScrollView keyboardShouldPersistTaps="handled">
-          <View style={st.box}>
-            <View style={st.kv}><Text style={st.k}>From Shop</Text><Text style={st.v}>{shopName(from)}</Text></View>
-            <View style={st.kv}><Text style={st.k}>To Shop</Text><Text style={st.v}>{shopName(to)}</Text></View>
-            <View style={[st.kv, { borderBottomWidth: 0 }]}><Text style={st.k}>Transfer Date</Text><Text style={st.v}>{fmtShow(parseInput(date))}</Text></View>
-          </View>
-          <View style={st.table}>
-            <View style={st.thead}><Text style={[st.th, { flex: 1 }]}>Transfer Items ({chosen.length})</Text><Text style={st.th}>Qty</Text></View>
-            {chosen.map(g => (
-              <View key={g.key} style={st.tr}>
-                <View style={{ flex: 1, paddingRight: 8 }}>
-                  <Text style={st.name}>{g.name}</Text>
-                  {g.unit && g.rows.filter(r => picked[r.id]).map(r => (
-                    <Text key={r.id} style={[s.mute, { fontSize: 12 }]}>{r.imei ? `IMEI ${r.imei}` : r.serial ? `S/N ${r.serial}` : ''}</Text>
-                  ))}
+    </View>
+  );
+
+  const footer = wide ? (
+    <View style={st.actions}>
+      {step > 0 ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Icon name="truck" size={16} color={C.primaryDark} />
+          <Text style={st.actionsText}>{summaryLine}</Text>
+        </View>
+      ) : null}
+      <View style={{ flex: 1 }} />
+      {buttons}
+    </View>
+  ) : null;
+
+  return (
+    <View style={{ flex: 1, backgroundColor: C.canvas }}>
+      <View style={[st.layout, wide && { flexDirection: 'row' }]}>
+        <FlatList ref={list} style={{ flex: 1 }} data={step === 1 ? shown : []} keyExtractor={g => g.key} keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[st.content, wide && st.contentWide, { paddingBottom: wide ? 40 : 20 }]}
+          ListHeaderComponent={header}
+          ListEmptyComponent={step === 1 ? <Empty title="No Stock Found" text={groups.length ? 'Try another search or product type.' : `No stock in ${shopName(from)}.`} /> : null}
+          ListFooterComponent={footer}
+          ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
+          renderItem={({ item: g }) => {
+            const n = chosenOf(g), on = n > 0, title = `${g.name} (${labelOf(g)})`;
+            return (
+              <View style={[st.item, on && st.itemPicked]}>
+                <View style={st.itemRow}>
+                  <Pressable accessibilityRole="checkbox" accessibilityLabel={`Select ${title}`} accessibilityState={{ checked: on }}
+                    onPress={() => (on ? clearGroup(g) : plus(g))} style={st.checkHit}>
+                    <View style={[st.check, on && st.checkOn]}>{on ? <Icon name="check" size={15} color={C.onDark} /> : null}</View>
+                  </Pressable>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={st.itemName}>{g.name}</Text>
+                    <Text style={st.itemSub}>{[g.brand, labelOf(g)].filter(Boolean).join(' · ')}</Text>
+                    <Text style={st.itemAvail}>
+                      <Text style={{ color: C.primaryDark, fontWeight: '800' }}>{g.avail}</Text> available{g.unit ? (g.category === 'phone' ? ' · IMEI tracked' : ' · serial tracked') : ''}
+                    </Text>
+                  </View>
+                  <Stepper title={title} value={n} max={g.avail} onMinus={() => minus(g)} onPlus={() => plus(g)} />
                 </View>
-                <Text style={st.qtyR}>{chosenOf(g)}</Text>
+                {g.unit && (
+                  <View style={st.serials}>
+                    {g.rows.map(r => {
+                      const sel = !!picked[r.id];
+                      return (
+                        <Pressable key={r.id} accessibilityRole="checkbox" accessibilityLabel={unitText(r)} accessibilityState={{ checked: sel }}
+                          onPress={() => toggleUnit(r.id)} style={[st.serial, sel && st.serialOn]}>
+                          <Icon name={sel ? 'check' : 'upc-scan'} size={14} color={sel ? C.onDark : C.primaryDark} />
+                          <Text style={[st.serialText, sel && { color: C.onDark }]}>{unitText(r)}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
               </View>
-            ))}
-            <View style={st.total}><Text style={[st.totalT, { flex: 1 }]}>Total Quantity</Text><Text style={st.totalT}>{units}</Text></View>
+            );
+          }} />
+        {wide ? (
+          <View style={{ paddingTop: 150, paddingRight: 32 }}>
+            <SummaryAside rows={[['From', shopName(from)], ['To', shopName(to)], ['When', fmtWhen(iso)], ['Products', String(chosen.length)], ['Units', String(units)]]} />
           </View>
-          <Text style={s.label}>Remarks (Optional)</Text>
-          <TextInput style={[s.input, { minHeight: 70, textAlignVertical: 'top' }]} multiline value={remarks} onChangeText={setRemarks}
-            placeholder="e.g. Balancing stock between shops" placeholderTextColor="#8A9692" />
-          <View style={[s.row, { marginTop: 14 }]}>
-            <Btn title="Back" kind="ghost" onPress={() => setStep(2)} style={{ flex: 1, marginRight: 8 }} />
-            <Btn title={saving ? 'Saving...' : 'Create Transfer'} onPress={create} disabled={saving} style={{ flex: 2 }} />
-          </View>
-          <View style={{ height: 30 }} />
-        </ScrollView>
-      )}
+        ) : null}
+      </View>
+      {wide ? null : <BottomBar summary={step > 0 ? summaryLine : ''}>{buttons}</BottomBar>}
+      <Calendar visible={cal} value={date} onPick={v => { setCal(false); setDate(v); }} onClose={() => setCal(false)} />
     </View>
   );
 }
 
 const st = StyleSheet.create({
-  stepper: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, borderRadius: 10, padding: 10, marginBottom: 12 },
-  stepDot: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: '#B8C2BE', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' },
-  stepT: { color: C.mute, fontSize: 13, marginLeft: 5 },
-  stepLine: { flex: 1, height: 2, backgroundColor: '#C9D3CF', marginHorizontal: 6 },
-  info: { backgroundColor: G.soft, color: G.dark, borderRadius: 8, padding: 10, marginTop: 4 },
-  card: { backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: G.line, padding: 10, marginBottom: 8 },
-  name: { fontSize: 15, fontWeight: '700', color: G.ink },
-  check: { width: 22, height: 22, borderRadius: 4, borderWidth: 1.5, borderColor: '#9AA6A1', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' },
-  qtyBox: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: G.line, borderRadius: 8 },
-  qtyBtn: { paddingHorizontal: 10, paddingVertical: 4 },
-  qtyPm: { color: C.btn, fontSize: 20, fontWeight: '800' },
-  qtyV: { minWidth: 26, textAlign: 'center', fontSize: 16, fontWeight: '800', color: C.ink },
-  units: { marginTop: 8, borderTopWidth: 1, borderColor: G.line, paddingTop: 4 },
-  unit: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, paddingLeft: 4 },
-  sel: { fontWeight: '700', color: C.ink, marginVertical: 8 },
-  box: { backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: G.line, marginBottom: 12, paddingHorizontal: 12 },
-  kv: { flexDirection: 'row', paddingVertical: 10, borderBottomWidth: 1, borderColor: G.line },
-  k: { width: 120, color: G.mute },
-  v: { flex: 1, color: G.ink, fontWeight: '700' },
-  table: { backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: G.line, overflow: 'hidden', marginBottom: 12 },
-  thead: { flexDirection: 'row', backgroundColor: G.head, paddingHorizontal: 12, paddingVertical: 10 },
-  th: { color: G.ink, fontWeight: '800' },
-  tr: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: 1, borderColor: G.line },
-  qtyR: { fontSize: 16, fontWeight: '800', color: G.ink },
-  total: { flexDirection: 'row', backgroundColor: G.greenBg, paddingHorizontal: 12, paddingVertical: 12 },
-  totalT: { color: G.green, fontWeight: '800', fontSize: 16 },
-  tick: { width: 84, height: 84, borderRadius: 42, backgroundColor: G.green, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
-  doneT: { fontSize: 22, fontWeight: '800', color: G.ink, marginBottom: 10 },
-  noBox: { backgroundColor: G.greenBg, borderRadius: 8, paddingHorizontal: 24, paddingVertical: 10, marginTop: 4, marginBottom: 16 },
-  noT: { color: G.green, fontSize: 20, fontWeight: '800' },
+  layout: { flex: 1, width: '100%', maxWidth: 1120, alignSelf: 'center' },
+  content: { paddingTop: 12, paddingHorizontal: 14 },
+  contentWide: { paddingTop: 26, paddingLeft: 32, paddingRight: 20 },
+  panel: { gap: 12, padding: 14, borderWidth: 1, borderColor: C.line, borderRadius: 18, backgroundColor: C.surface },
+  swap: { alignSelf: 'center', width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: C.line, borderRadius: 23, backgroundColor: C.primarySoft },
+  calBtn: { width: 44, height: 44, marginRight: -8, alignItems: 'center', justifyContent: 'center' },
+  error: { marginTop: 6, color: C.danger, fontSize: 12, fontWeight: '700' },
+  remarks: { minHeight: 88, padding: 14, borderWidth: 1, borderColor: C.line, borderRadius: 14, color: C.ink, fontSize: 14, backgroundColor: C.surface },
+  track: { paddingTop: 16, paddingBottom: 12, paddingHorizontal: 12, borderWidth: 1, borderColor: C.line, borderRadius: 18, backgroundColor: C.surface },
+  railWrap: { paddingHorizontal: '16.666%', marginTop: 14, marginBottom: 26 },
+  rail: { height: 6, borderRadius: 6, backgroundColor: C.line },
+  railFill: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 6, backgroundColor: C.primaryDark },
+  railDot: { position: 'absolute', top: -3, width: 12, height: 12, marginLeft: -6, borderWidth: 2, borderColor: C.line, borderRadius: 6, backgroundColor: C.surface },
+  railDotDone: { borderColor: C.primaryDark, backgroundColor: C.primaryDark },
+  truck: { position: 'absolute', top: -16, width: 38, height: 38, marginLeft: -19, alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: C.surface, borderRadius: 12, backgroundColor: C.primaryDark },
+  stop: { flex: 1, minWidth: 0, minHeight: 48, alignItems: 'center', gap: 3, paddingVertical: 8, paddingHorizontal: 6, borderRadius: 12 },
+  stopIcon: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: C.canvas },
+  stopLabel: { color: C.muted, fontSize: 13, fontWeight: '800' },
+  stopNote: { color: C.muted, fontSize: 11, fontWeight: '600' },
+  item: { borderWidth: 1, borderColor: C.line, borderRadius: 14, backgroundColor: C.surface },
+  itemPicked: { borderColor: C.primary, backgroundColor: '#F4FCF9' },
+  itemRow: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10 },
+  checkHit: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  check: { width: 26, height: 26, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: C.line, borderRadius: 8, backgroundColor: C.surface },
+  checkOn: { borderColor: C.primaryDark, backgroundColor: C.primaryDark },
+  itemName: { color: C.ink, fontSize: 15, fontWeight: '800' },
+  itemSub: { marginTop: 2, color: C.muted, fontSize: 12 },
+  itemAvail: { marginTop: 3, color: C.muted, fontSize: 12 },
+  stepper: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: C.line, borderRadius: 12, backgroundColor: C.surface },
+  stepBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  stepValue: { minWidth: 24, color: C.ink, fontSize: 15, fontWeight: '800', textAlign: 'center' },
+  serials: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: 10, paddingTop: 0 },
+  serial: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: C.line, borderRadius: 10, backgroundColor: C.primarySoft },
+  serialOn: { borderColor: C.primaryDark, backgroundColor: C.primaryDark },
+  serialText: { color: C.primaryDark, fontSize: 12, fontWeight: '700' },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 18 },
+  actionsText: { color: C.primaryDark, fontSize: 13, fontWeight: '700' },
+  tick: { width: 80, height: 80, borderRadius: 40, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  doneT: { fontSize: 22, fontWeight: '800', color: C.ink, marginBottom: 8 },
+  noBox: { backgroundColor: C.primarySoft, borderRadius: 10, paddingHorizontal: 22, paddingVertical: 8 },
+  noT: { color: C.primaryDark, fontSize: 18, fontWeight: '800' },
 });

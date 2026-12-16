@@ -115,8 +115,8 @@ export function WorkspaceCard({ me, onPress }) {
   );
 }
 
-export const Brand = ({ size = 29 }) => (
-  <Text style={{ fontSize: size, fontWeight: '800', letterSpacing: -1.5, color: D.ink }}>ShopBill<Text style={{ color: D.teal }}>.</Text></Text>
+export const Brand = ({ size = 29, text = 'ShopBill' }) => (
+  <Text style={{ fontSize: size, fontWeight: '800', letterSpacing: -1.5, color: D.ink }}>{text}<Text style={{ color: D.teal }}>.</Text></Text>
 );
 
 // ☰ button for the header. Opens the menu as a drawer from the left.
