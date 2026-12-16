@@ -9,7 +9,7 @@ import { fmtShowDate } from './dt';
 // asks Yes/No in the caller), ✕. Pills: In stock / Sold, IMEI pending (phones without IMEI 1). Details: spec tiles
 // (Storage, RAM, Colour / Inch / Type) and a list (IMEI 1, IMEI 2, Serial No, Purchased On). Pricing: quantity
 // (− / + only for items counted by qty: accessories, TVs without a serial), purchase price (locked), selling price
-// (typed), profit or loss per unit. Dark footer: Total Gross Price (qty × selling price) and Save (onSave({ qty, price })).
+// (typed). Dark footer: Total Gross Price (qty × selling price) and Save (onSave({ qty, price })).
 // Colours from the design (stock.css, oklch turned into hex).
 export const P = {
   canvas: '#F3F8F6', surface: '#FFFFFF', ink: '#13282F', muted: '#5E7070', line: '#DAE5E2',

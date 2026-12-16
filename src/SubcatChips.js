@@ -32,6 +32,16 @@ export default function SubcatChips({ value, onSelect }) {
   const [draft, setDraft] = useState(null); // { from: null (new) | old name, text }
   const busy = useRef(false);
   const row = useRef(null);
+  const xs = useRef({}); // left edge of each chip in the row
+  const shownFor = useRef(null);
+  // the chosen type is scrolled into view (on opening and when it changes; Yamuna, 2026-12-16)
+  const showChosen = (animated) => {
+    const x = xs.current[value];
+    if (x === undefined || !row.current || shownFor.current === value) return;
+    shownFor.current = value;
+    row.current.scrollTo({ x: Math.max(0, x - 40), animated });
+  };
+  useEffect(() => { shownFor.current = null; showChosen(true); }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const commit = async () => {
     if (!draft || busy.current) return;
@@ -68,7 +78,11 @@ export default function SubcatChips({ value, onSelect }) {
   return (
     <View style={{ marginBottom: 10 }}>
       <ScrollView ref={row} horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        {all.map(x => <Chip key={x} title={x} on={value === x} onPress={() => tap(x)} />)}
+        {all.map(x => (
+          <View key={x} onLayout={e => { xs.current[x] = e.nativeEvent.layout.x; if (x === value) showChosen(false); }}>
+            <Chip title={x} on={value === x} onPress={() => tap(x)} />
+          </View>
+        ))}
         <TouchableOpacity onPress={() => setDraft({ from: null, text: '' })} accessibilityLabel="Add an accessory type"
           style={[s.chip, { borderColor: C.btn, borderWidth: 1.5, paddingHorizontal: 16 }]}>
           <Text style={{ color: C.btn, fontSize: 18, fontWeight: '800', lineHeight: 20 }}>+</Text>

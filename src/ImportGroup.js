@@ -39,7 +39,9 @@ const imeiFixed = r => !!r.imei;
 // readOnly: view only (a sold item on a customer invoice): no pencil, trash, typing or Save
 // lockQty: the quantity cannot be changed (a saved supplier invoice)
 // withDate: the purchase date can be changed in the edit form (one phone in Stock; rows carry purchase_date)
-export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose, canDelete = true, title = 'Invoice item', readOnly = false, lockQty = false, withDate = false }) {
+// The item's state and rules (drafts, Save checks, delete, close), shared by ImportGroup and InvoiceItemPopup
+// (supplier invoices, 2026-12-16). Returns null when there is no item.
+export function useItemEditor({ items, allRows, onPatch, onRemove, onClose, readOnly = false, lockQty = false, withDate = false }) {
   const first = items && items[0];
   const anySaved = !!items && items.some(r => r.saved);
   const [info, setInfo] = useState(() => (first ? infoOf(first) : {}));
@@ -161,6 +163,24 @@ export default function ImportGroup({ items, allRows, onPatch, onRemove, onClose
   // no HSN for accessories (Yamuna, 2026-12-13); it is still saved and printed on the GST invoice
   if (!phone && !tv && !accLike) cells.push(['HSN', str(first.hsn)]);
   const unitWord = phone ? 'IMEI Numbers' : 'Serial Numbers';
+  // back to the saved values (leave the edit form without saving)
+  const reset = () => {
+    setInfo(infoOf(first)); setUnits(Object.fromEntries(items.map(r => [r.uid, unitOf(r)])));
+    setSell(str(Number(first.price) || Number(first.rate) || '')); setQtyIn(String(parseInt(first.qty, 10) || 1));
+    setDirty(false); setEditInfo(false); setOpenUnit(null);
+  };
+  return { first, anySaved, info, units, sell, setSell, editInfo, setEditInfo, openUnit, setOpenUnit, dirty, setDirty, qtyIn, setQtyIn,
+    scanFor, setScanFor, serialScan, setSerialScan, cat, phone, acc, tv, newCat, accLike, canQty, qty, total, setI, setU, save,
+    removeAll, close, pendingImei, saved, one, u1, dateEdit, showList, cells, unitWord, reset };
+}
+
+export default function ImportGroup(props) {
+  const { items, canDelete = true, title = 'Invoice item', readOnly = false } = props;
+  const e = useItemEditor(props);
+  if (!e) return null;
+  const { first, info, units, sell, setSell, editInfo, setEditInfo, openUnit, setOpenUnit, setDirty, qtyIn, setQtyIn,
+    scanFor, setScanFor, serialScan, setSerialScan, cat, phone, tv, accLike, canQty, qty, total, setI, setU, save,
+    removeAll, close, pendingImei, saved, one, u1, dateEdit, showList, cells, unitWord } = e;
 
   return (
     <Modal visible animationType="slide" onRequestClose={close}>

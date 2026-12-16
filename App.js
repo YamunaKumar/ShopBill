@@ -29,6 +29,10 @@ import GstSetupScreen from './src/screens/GstSetupScreen';
 import ReportsScreen from './src/screens/ReportsScreen';
 import {BackButton} from './src/SubPageBack';
 import ActivityLogScreen from './src/screens/ActivityLogScreen';
+import {AppDialogHost, installAppDialog} from './src/AppDialog';
+
+// every Alert.alert = the app's own centred dialog (Stock look, 2026-12-16)
+installAppDialog();
 
 const Tab = createBottomTabNavigator();
 
@@ -44,8 +48,9 @@ const screenOptions = ({navigation, route}) => ({
 // every sub page: the same "‹ Back" at the top left (src/SubPageBack.js, 2026-12-15)
 const BackToInvoices = ({navigation}) => <BackButton onPress={() => navigation.navigate('SupplierInvoices')} />;
 
-const purchaseDetailOptions = ({navigation}) => ({
-  title: 'Supplier Invoice',
+const purchaseDetailOptions = ({navigation, route}) => ({
+  ...billOptions({navigation, route}),
+  headerTitle: () => <WorkTitle name="Supplier Invoice" label="Purchase Workspace" />,
   headerLeft: () => <BackToInvoices navigation={navigation} />,
 });
 
@@ -91,7 +96,8 @@ const InvoiceActions = ({navigation, route}) => (
   </View>
 );
 const invoiceDetailOptions = ({navigation, route}) => ({
-  title: route.params?.number || 'Invoice',
+  ...billOptions({navigation, route}),
+  headerTitle: () => <WorkTitle name="Invoice" label="Sales Workspace" />,
   headerLeft: () => <BackArrow onPress={() => navigation.navigate('Invoices')} />,
   headerRight: () => <InvoiceActions navigation={navigation} route={route} />,
 });
@@ -109,7 +115,8 @@ const PdfActions = ({route}) => (
   </View>
 );
 const invoicePdfOptions = ({navigation, route}) => ({
-  title: `${route.params?.number || 'Invoice'}.pdf`,
+  ...billOptions({navigation, route}),
+  headerTitle: () => <WorkTitle name="Invoice PDF" label="Sales Workspace" />,
   headerLeft: () => <BackArrow onPress={() => navigation.navigate('InvoiceDetail', route.params)} />,
   headerRight: () => <PdfActions route={route} />,
 });
@@ -142,8 +149,18 @@ const logOptions = ({navigation}) => ({
   headerLeft: () => <BackArrow onPress={() => navigation.navigate('Home')} />,
 });
 
+// Customers, Customer / Supplier invoices, Reports (2026-12-16): the same white top bar, "<Page>." | "<Area> Workspace"
+const workOptions = (name, label) => ({navigation, route}) => ({...billOptions({navigation, route}), headerTitle: () => <WorkTitle name={name} label={label} />});
+const buyersOptions = workOptions('Customers', 'Sales Workspace');
+const invoicesOptions = workOptions('Customer Invoices', 'Sales Workspace');
+const supplierOptions = workOptions('Supplier Invoices', 'Purchase Workspace');
+const reportsOptions = workOptions('Reports', 'Insights Workspace');
+const shopOptions = workOptions('Shop', 'Business Workspace');
+const settingsOptions = workOptions('Settings', 'Account Workspace');
 // Stock (design 2026-12-16): the same white top bar as Billing, "Inventory Workspace"; the page has its own Add item button
-const stockOptions = ({navigation, route}) => ({...billOptions({navigation, route}), headerTitle: StockTitle});
+// while the add / edit form is open InventoryScreen sets route.params.formTitle ("Add New Stock" / "Edit Item")
+const stockOptions = ({navigation, route}) => ({...billOptions({navigation, route}),
+  headerTitle: route.params?.formTitle ? () => <WorkTitle name={route.params.formTitle} label="Inventory Workspace" /> : StockTitle});
 
 // Stock transfer (design 2026-12-16): the white top bar "ShopBill." | "Stock Transfer"; the new-transfer form and
 // one transfer's details have "‹ Back" to the history
@@ -195,7 +212,17 @@ function StaffWait({onDone}) {
   );
 }
 
+// the dialog host sits above every stage (login, GST set-up, the app)
 export default function App() {
+  return (
+    <>
+      <AppMain />
+      <AppDialogHost />
+    </>
+  );
+}
+
+function AppMain() {
   // login (mobile OTP) -> gst (first time: shop GSTIN) -> app (opens on Home)
   const [stage, setStage] = useState(null);
   useEffect(() => {
@@ -257,16 +284,16 @@ export default function App() {
           options={transferDetailOptions}
         />
         <Tab.Screen name="Products" component={ProductsScreen} />
-        <Tab.Screen name="Buyers" component={CustomersScreen} options={{title: 'Customers'}} />
-        <Tab.Screen name="Invoices" component={InvoicesScreen} options={{title: 'Customer Invoices'}} />
-        <Tab.Screen name="SupplierInvoices" component={SupplierInvoicesScreen} options={{title: 'Supplier Invoices'}} />
-        <Tab.Screen name="Shop" component={ShopScreen} />
-        <Tab.Screen name="Reports" component={ReportsScreen} />
+        <Tab.Screen name="Buyers" component={CustomersScreen} options={buyersOptions} />
+        <Tab.Screen name="Invoices" component={InvoicesScreen} options={invoicesOptions} />
+        <Tab.Screen name="SupplierInvoices" component={SupplierInvoicesScreen} options={supplierOptions} />
+        <Tab.Screen name="Shop" component={ShopScreen} options={shopOptions} />
+        <Tab.Screen name="Reports" component={ReportsScreen} options={reportsOptions} />
         <Tab.Screen name="ActivityLog" component={ActivityLogScreen} options={logOptions} />
         <Tab.Screen
           name="Cloud"
           component={CloudScreen}
-          options={{title: 'Cloud Sync'}}
+          options={settingsOptions}
         />
         <Tab.Screen
           name="PurchaseDetail"

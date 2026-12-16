@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, Alert } from 'react-native';
 import FontIcon from './FontIcon';
 import { TrashIcon } from './ImportGroup';
@@ -35,6 +35,8 @@ export default function StockEditPopup({ row, onClose, onSave, onRemove }) {
   const [f, setF] = useState(() => formFrom(row));
   const [scan, setScan] = useState(null); // 'imei' | 'imei2' | 'serial'
   const [cal, setCal] = useState(false);
+  // chip rows open scrolled to the chosen chip (e.g. the accessory type; Yamuna, 2026-12-16)
+  const rows = useRef({}), shown = useRef({});
   const set = (k, v) => setF(x => ({ ...x, [k]: v }));
   const cat = row.category || 'phone';
   const isPhone = cat === 'phone', isTv = cat === 'tv', isAcc = !isPhone && !isTv;
@@ -42,7 +44,6 @@ export default function StockEditPopup({ row, onClose, onSave, onRemove }) {
   const qty = Number(row.qty) || 1;
   const cost = Number(row.cost) || 0;
   const selling = Number(f.price) || 0;
-  const profit = Math.round((selling - cost) * 100) / 100;
 
   const field = (key, label, o = {}) => (
     <View style={es.field}>
@@ -73,11 +74,12 @@ export default function StockEditPopup({ row, onClose, onSave, onRemove }) {
         </View>
       )}
       {!!o.choices && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={es.chips}>
+        <ScrollView ref={r => { rows.current[key] = r; }} horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={es.chips}>
           {o.choices.map(c => {
             const on = f[key] === c;
             return (
-              <Pressable key={c} accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => set(key, on ? '' : c)} style={[es.chip, on && es.chipOn]}>
+              <Pressable key={c} accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => set(key, on ? '' : c)} style={[es.chip, on && es.chipOn]}
+                onLayout={e => { if (on && !shown.current[key] && rows.current[key]) { shown.current[key] = true; rows.current[key].scrollTo({ x: Math.max(0, e.nativeEvent.layout.x - 40), animated: false }); } }}>
                 <Text style={[es.chipText, on && { color: '#fff' }]}>{o.chipLabel ? o.chipLabel(c) : c}</Text>
               </Pressable>
             );
@@ -207,10 +209,6 @@ export default function StockEditPopup({ row, onClose, onSave, onRemove }) {
                       keyboardType="decimal-pad" placeholder="0" placeholderTextColor={P.muted} style={es.priceInput} />
                   </View>
                 </View>
-                <View style={[es.profit, profit < 0 && { backgroundColor: P.dangerSoft }]}>
-                  <Text style={[es.profitText, profit < 0 && { color: P.danger }]}>{profit < 0 ? 'Loss Per Unit' : 'Profit Per Unit'}</Text>
-                  <Text style={[es.profitText, { fontSize: 14 }, profit < 0 && { color: P.danger }]}>{money(Math.abs(profit))}</Text>
-                </View>
               </View>
             </ScrollView>
 
@@ -271,8 +269,6 @@ const es = StyleSheet.create({
   lockedText: { color: P.muted, fontSize: 14, fontWeight: '700' },
   priceInputWrap: { flexDirection: 'row', alignItems: 'center', gap: 6, width: 140, minHeight: 44, paddingHorizontal: 12, borderWidth: 1.5, borderColor: P.line, borderRadius: 10 },
   priceInput: { flex: 1, minWidth: 0, minHeight: 40, paddingVertical: 0, color: P.ink, fontSize: 16, fontWeight: '700', textAlign: 'right' },
-  profit: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 13, paddingVertical: 11, borderTopWidth: 1, borderTopColor: P.line, backgroundColor: P.soft },
-  profitText: { color: P.dark, fontSize: 12, fontWeight: '700' },
   footer: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingTop: 13, paddingBottom: 14, backgroundColor: P.dark },
   totalLabel: { color: '#fff', opacity: 0.8, fontSize: 11, fontWeight: '600' },
   totalValue: { color: '#fff', fontSize: 22, fontWeight: '800' },

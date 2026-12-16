@@ -159,7 +159,10 @@ export default function InvoiceDetailScreen({route, navigation}) {
   };
 
   return (
+    <View style={{flex: 1, backgroundColor: C.bg}}>
     <ScrollView style={s.screen} contentContainerStyle={{paddingBottom: 30}} keyboardShouldPersistTaps="handled">
+      {/* the invoice number (was in the top bar, which now says "Invoice." like the other pages; 2026-12-16) */}
+      <Text style={{color: C.ink, fontSize: 21, fontWeight: '800', letterSpacing: -0.4, marginBottom: 10, marginTop: 2}}>{inv.number}</Text>
       <View style={st.shopBox}>
         <View style={{flex: 1, paddingRight: 10}}>
           <Text style={st.shopName}>
@@ -344,15 +347,6 @@ export default function InvoiceDetailScreen({route, navigation}) {
         {!!t.roundOff && <View style={st.gstRow}><Text style={st.gstK}>Round Off</Text><Text style={st.gstV}>₹ {t.roundOff > 0 ? '+' : ''}{money(t.roundOff)}</Text></View>}
       </View>
 
-      <View style={st.total}>
-        <Text style={st.totalL}>Total Invoice Amount</Text>
-        <View style={st.totalBox}>
-          <Text style={st.totalV}>
-            {'₹ '}
-            {money(dirty ? t.total : inv.total)}
-          </Text>
-        </View>
-      </View>
 
       {dirty && (
         <View style={st.saveBar}>
@@ -384,6 +378,15 @@ export default function InvoiceDetailScreen({route, navigation}) {
         />
       )}
     </ScrollView>
+    {/* Total Invoice Amount fixed at the bottom, does not scroll (Stock page Total bar, Yamuna 2026-12-16) */}
+    <View style={st.totalBar}>
+      <View style={{flex: 1, minWidth: 0}}>
+        <Text style={st.totalBarL}>Total Invoice Amount</Text>
+        <Text style={st.totalBarS} numberOfLines={1}>{dirty ? 'Changes not saved yet' : `${inv.number} · ${dmy(inv.date)}`}</Text>
+      </View>
+      <Text style={st.totalBarV} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>₹{money(dirty ? t.total : inv.total)}</Text>
+    </View>
+    </View>
   );
 }
 
@@ -486,6 +489,10 @@ const st = StyleSheet.create({
     paddingVertical: 12,
   },
   totalV: {color: '#fff', fontSize: 17, fontWeight: '800'},
+  totalBar: {flexDirection: 'row', alignItems: 'center', paddingVertical: 16, paddingHorizontal: 22, backgroundColor: '#0E2A3A'},
+  totalBarL: {color: '#fff', fontSize: 14, fontWeight: '800'},
+  totalBarS: {color: 'rgba(255,255,255,0.68)', fontSize: 11, marginTop: 4},
+  totalBarV: {color: '#fff', fontSize: 22, fontWeight: '800', letterSpacing: -0.6, marginLeft: 12, maxWidth: 230},
   saveBar: {marginTop: 12, backgroundColor: '#FFF6E5', borderRadius: 10, borderWidth: 1, borderColor: '#F2D49B', padding: 12},
   saveNote: {color: '#7A4B00', marginBottom: 8},
   delBtn: {flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 20, paddingVertical: 11,

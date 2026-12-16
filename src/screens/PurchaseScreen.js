@@ -5,7 +5,8 @@ import { db, addPurchaseItems, createPurchase, deletePurchase, deletePurchaseIte
 import { fmtDate, fmtShowDate, parseDate } from '../dt';
 import { money } from '../invoice';
 import { CATEGORIES, DEFAULT_SUB, INCH_OPTIONS, RAM_OPTIONS, STORAGE_OPTIONS, catLabel, guessInch, isUnit, itemTypeOf, validEan } from '../catalog';
-import ImportGroup, { TrashIcon } from '../ImportGroup';
+import { TrashIcon } from '../ImportGroup';
+import InvoiceItemPopup from '../InvoiceItemPopup';
 import SubcatChips from '../SubcatChips';
 import { Badge, Chevron, G, GSection, Tile } from '../InvoiceUI';
 import Scanner from '../Scanner';
@@ -18,6 +19,7 @@ import { isStaff } from '../sync';
 import FontIcon from '../FontIcon';
 import { D } from '../Menu';
 import { useSubPageBack } from '../SubPageBack';
+import { FBox, FChips, fm } from '../FormUI';
 import { Btn, Chip, DateTimeField, ClearX, Dropdown, Field, ScanIconButton, Segmented, cleanAmount, s, C, titleCase } from '../ui';
 
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/;
@@ -54,6 +56,18 @@ const rowTotals = rs => {
 };
 
 // Supplier (purchase) invoices. The purchase date is the main date of the invoice and becomes the purchase date of every stock item.
+// the dark total bar fixed at the bottom of the page (the Stock page "Total Stock Value" bar, 2026-12-16);
+// the screen has 13 px padding (s.screen), so the bar pulls itself out to the edges
+const TotalBar = ({ label, sub, value }) => (
+  <View style={pg.totalBar}>
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Text style={pg.totalLabel}>{label}</Text>
+      {!!sub && <Text style={pg.totalSmall} numberOfLines={1}>{sub}</Text>}
+    </View>
+    <Text style={pg.totalValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{'\u20B9'}{money(value)}</Text>
+  </View>
+);
+
 export default function PurchaseScreen() {
   const { shops, activeId, shop, pick, reload } = useShop();
   const [list, setList] = useState([]);
@@ -583,7 +597,8 @@ export default function PurchaseScreen() {
     const latest = list.find(pu => pu.supplier_id === supPage.supId);
     const sup0 = latest || {};
     return (
-      <ScrollView keyboardShouldPersistTaps="handled">
+      <View style={{ flex: 1 }}>
+      <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
         {/* the supplier's name with + at its right = a new invoice for this supplier (the header has ‹ Back) */}
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           <Text style={[pg.pageTitle, { flex: 1 }]}>{supPage.name || 'Supplier'}</Text>
@@ -601,8 +616,9 @@ export default function PurchaseScreen() {
           <Tile label="Selling Value" value={`\u20B9 ${money(sell(items))}`} green style={pg.tile} />
         </View>
         <View style={pg.search}>
-          <TextInput style={{ flex: 1, fontSize: 15, color: C.ink, paddingVertical: 10 }} value={supQ} onChangeText={setSupQ}
-            placeholder="Search item, IMEI, model, invoice no..." placeholderTextColor="#8A9692" autoCapitalize="none" />
+          <FontIcon name="search" size={17} color={C.mute} center />
+          <TextInput style={{ flex: 1, minWidth: 0, fontSize: 14, color: C.ink, paddingVertical: 9, marginLeft: 10 }} value={supQ} onChangeText={setSupQ}
+            placeholder="Search item, IMEI, model, invoice no..." placeholderTextColor="#8A9A98" autoCapitalize="none" />
           <ClearX value={supQ} onClear={setSupQ} />
         </View>
         <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', marginBottom: 10 }}>
@@ -632,27 +648,19 @@ export default function PurchaseScreen() {
               {isOpenSec(x, i) && <CatBrandList groups={groupsOf(x.rows)} render={rowOf} noCat={supGroup === 'category'} />}
             </View>
           ))}
-        {!!items.length && (
-          <View style={pg.allTotal}>
-            <View style={{ flex: 1, paddingRight: 12, borderRightWidth: 1, borderColor: G.green }}>
-              <Text style={{ fontWeight: '800', color: G.ink, fontSize: 16 }}>Total Selling Value</Text>
-              <Text style={{ color: G.ink }}>Purchase cost {'\u20B9'} {money(cost(items))} (incl. GST)</Text>
-            </View>
-            <View style={pg.allPill}>
-              <Text style={{ color: '#fff', fontWeight: '800', fontSize: 18 }}>{'\u20B9'} {money(sell(items))}</Text>
-            </View>
-          </View>
-        )}
-        <View style={{ height: 30 }} />
+        <View style={{ height: 20 }} />
         {!!listItem && (() => {
           const base = savedRows[listItem.pid] || [];
           const g = groupRows(base).find(([k]) => k === listItem.key);
           return g ? (
-            <ImportGroup items={g[1]} allRows={Object.values(savedRows).flat()} canDelete={false}
+            <InvoiceItemPopup items={g[1]} allRows={Object.values(savedRows).flat()} canDelete={false}
               onPatch={patches => saveToStock(base, patches)} onRemove={() => {}} onClose={() => setListItem(null)} lockQty />
           ) : null;
         })()}
       </ScrollView>
+      {/* fixed at the bottom, does not scroll (Stock page Total bar, Yamuna 2026-12-16) */}
+      {!!items.length && <TotalBar label="Total Selling Value" sub={`Purchase cost \u20B9 ${money(cost(items))} (incl. GST)`} value={sell(items)} />}
+      </View>
     );
   }
   if (!adding) {
@@ -679,23 +687,35 @@ export default function PurchaseScreen() {
     // Saved supplier invoices, newest first: each with its items (the same rows as "Items on this Invoice") and its total.
     // Tap an invoice or one of its items to open it in the same page as an imported invoice.
     return (
-      <ScrollView keyboardShouldPersistTaps="handled">
-        {/* search (invoice no, supplier name, supplier GSTIN) and, under it, the shop combo (Yamuna, 2026-12-13) */}
-        <View style={pg.search}>
-          <TextInput style={{ flex: 1, fontSize: 15, color: C.ink, paddingVertical: 10 }} value={findQ} onChangeText={setFindQ}
-            placeholder="Search invoice, supplier, IMEI, model, colour..." placeholderTextColor="#8A9692" autoCapitalize="none" />
-          <ClearX value={findQ} onClear={setFindQ} />
-          <ScanIconButton onPress={() => setOcr('search')} />
+      <View style={{ flex: 1 }}>
+      <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
+        {/* Stock page look (2026-12-16): "+ New Supplier Invoice" | Import at the top, then one white filter card:
+            search (invoice no, supplier, items; scan), the shop combo, and a grey foot with the count and total */}
+        <View style={[s.row, { marginBottom: 14 }]}>
+          <TouchableOpacity onPress={startHand} style={pg.addNew} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="New supplier invoice">
+            <FontIcon name="plus" size={20} color="#fff" center />
+            <Text style={pg.addNewText} numberOfLines={1}>New Supplier Invoice</Text>
+          </TouchableOpacity>
+          <Btn title={importing ? 'Reading PDF...' : 'Import'} kind="ghost" onPress={importPdf} disabled={importing} style={{ marginLeft: 8, minHeight: 50, paddingHorizontal: 18 }} />
+        </View>
+        <View style={pg.controls}>
+          <View style={pg.search}>
+            <FontIcon name="search" size={17} color={C.mute} center />
+            <TextInput style={{ flex: 1, minWidth: 0, fontSize: 14, color: C.ink, paddingVertical: 9, marginLeft: 10 }} value={findQ} onChangeText={setFindQ}
+              placeholder="Search invoice, supplier, IMEI, model, colour..." placeholderTextColor="#8A9A98" autoCapitalize="none" />
+            <ClearX value={findQ} onClear={setFindQ} />
+            <ScanIconButton onPress={() => setOcr('search')} />
+          </View>
+          <View style={[pg.metaRow]}>
+            <Text style={{ flex: 1, color: C.mute, fontSize: 13 }}>
+              <Text style={{ color: C.ink, fontWeight: '800', fontSize: 14 }}>{found.length} invoice{found.length === 1 ? '' : 's'}</Text>
+            </Text>
+            <FontIcon name="shop" size={13} color={C.ink} center />
+            <Text style={{ color: C.ink, fontSize: 12, fontWeight: '700', marginLeft: 5, marginRight: 8 }}>Shop</Text>
+            <Dropdown inline value={findShop} options={[{ id: 'all', label: 'All shops' }, ...shops.map(x => ({ id: String(x.id), label: x.name }))]} onSelect={setFindShop} />
+          </View>
         </View>
         <OcrScanner visible={ocr === 'search'} only={['imei', 'imei2', 'serial']} anyOne noEdit onClose={() => setOcr(null)} onResult={onOcr} />
-        {/* the shop combo as wide as its text, at the right; then the two buttons (Yamuna, 2026-12-13) */}
-        <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 10 }}>
-          <Dropdown inline value={findShop} options={[{ id: 'all', label: 'All shops' }, ...shops.map(x => ({ id: String(x.id), label: x.name }))]} onSelect={setFindShop} />
-        </View>
-        <View style={[s.row, { marginBottom: 10 }]}>
-          <Btn title="New supplier invoice" onPress={startHand} style={{ flex: 1, marginRight: 8 }} />
-          <Btn title={importing ? 'Reading PDF...' : 'Import'} kind="ghost" onPress={importPdf} disabled={importing} style={{ flex: 1 }} />
-        </View>
         {importing && <Text style={[s.mute, { marginBottom: 8 }]}>Reading the invoice. This takes a few seconds per page.</Text>}
         {!list.length ? <Text style={s.mute}>No supplier invoices yet.</Text>
           : !found.length && <Text style={s.mute}>No supplier invoices match.</Text>}
@@ -730,7 +750,11 @@ export default function PurchaseScreen() {
                 <View style={pg.pill}>
                   <Text style={{ color: G.green, fontWeight: '700' }}>{g.items.length} {g.items.length === 1 ? 'Invoice' : 'Invoices'}</Text>
                 </View>
-                <View style={{ width: 30, alignItems: 'center' }}><Chevron up={isOpen(g, n)} color={G.ink} /></View>
+                <View style={[pg.expand, isOpen(g, n) && { backgroundColor: '#fff' }]}>
+                  <View style={{ transform: [{ rotate: isOpen(g, n) ? '180deg' : '0deg' }] }}>
+                    <FontIcon name="chevron-down" size={15} color={isOpen(g, n) ? G.dark : C.mute} center />
+                  </View>
+                </View>
                 </View>
               </TouchableOpacity>
               {isOpen(g, n) && (
@@ -753,8 +777,8 @@ export default function PurchaseScreen() {
                           style={{ paddingHorizontal: 8, paddingVertical: 4 }}>
                           <TrashIcon color={C.warn} size={20} />
                         </TouchableOpacity>
-                        <TouchableOpacity onPress={() => openSaved(pu)} accessibilityLabel="Open this supplier invoice" hitSlop={10} style={{ paddingLeft: 6, paddingRight: 2 }}>
-                          <Text style={{ color: G.ink, fontSize: 24 }}>{'\u203A'}</Text>
+                        <TouchableOpacity onPress={() => openSaved(pu)} accessibilityLabel="Open this supplier invoice" hitSlop={10} style={[pg.expand, { marginLeft: 4 }]}>
+                          <FontIcon name="chevron-right" size={14} color={C.mute} center />
                         </TouchableOpacity>
                       </TouchableOpacity>
                       {/* the header opens the whole invoice; each product opens its own item popup */}
@@ -774,28 +798,20 @@ export default function PurchaseScreen() {
             </View>
           ));
         })()}
-        {!!found.length && (
-          // the total of all the listed supplier invoices
-          <View style={pg.allTotal}>
-            <View style={{ flex: 1, paddingRight: 12, borderRightWidth: 1, borderColor: G.green }}>
-              <Text style={{ fontWeight: '800', color: G.ink, fontSize: 16 }}>Total Invoice Amount</Text>
-              <Text style={{ color: G.ink }}>{findQ.trim() || findShop !== 'all' ? '(Invoices listed)' : '(All Suppliers)'}</Text>
-            </View>
-            <View style={pg.allPill}>
-              <Text style={{ color: '#fff', fontWeight: '800', fontSize: 20 }}>{'\u20B9'} {money(found.reduce((t2, pu) => t2 + (pu.total || 0), 0))}</Text>
-            </View>
-          </View>
-        )}
-        <View style={{ height: 30 }} />
+        <View style={{ height: 20 }} />
         {!!listItem && (() => {
           const base = savedRows[listItem.pid] || [];
           const g = groupRows(base).find(([k]) => k === listItem.key);
           return g ? (
-            <ImportGroup items={g[1]} allRows={Object.values(savedRows).flat()} canDelete={false}
+            <InvoiceItemPopup items={g[1]} allRows={Object.values(savedRows).flat()} canDelete={false}
               onPatch={patches => saveToStock(base, patches)} onRemove={() => {}} onClose={() => setListItem(null)} lockQty />
           ) : null;
         })()}
       </ScrollView>
+      {/* the total of the listed supplier invoices: fixed at the bottom, does not scroll (Yamuna 2026-12-16) */}
+      {!!found.length && <TotalBar label="Total Invoice Amount" value={found.reduce((t2, pu) => t2 + (pu.total || 0), 0)}
+        sub={`${found.length} invoice${found.length === 1 ? '' : 's'} \u00B7 ${findQ.trim() || findShop !== 'all' ? 'Invoices listed' : 'All suppliers'}`} />}
+      </View>
     );
   }
 
@@ -875,118 +891,139 @@ export default function PurchaseScreen() {
         accept={scan === 'ean' ? (v => /^\d{8,13}$/.test(v)) : scan === 'serial' ? (v => v.length >= 4) : (v => /^\d{14,16}$/.test(v))}
         onScan={v => { const k = scan; setScan(null); if (k === 'ean') onEan(v); else setL(k)(v); }} />
   </>);
-  // New item, same look and order as Stock -> Add stock (Yamuna, 2026-12-13): phones: Scan box label, IMEI 1, IMEI 2,
-  // Brand | Model, Color, Memory, RAM, Serial No, prices, Qty. TVs: Serial No, Brand | Inch, Model. Accessories: type
-  // chips, Brand | Item name, Color. The purchase date is the invoice's. Scan = photo of the label, that value only.
-  const entryFields = (<>
-        <Segmented value={ln.category} options={CATEGORIES} onSelect={switchCat} gap={10} />
-        {isPhone && <Btn title="Scan box label (auto-fill)" kind="ghost" onPress={() => setOcr('all')} style={{ marginBottom: 10 }} />}
-        {ln.category === 'accessory' && (
-          <View>
-            <Text style={s.label}>Accessory Type</Text>
-            <SubcatChips value={ln.subcategory} onSelect={x => { setL('subcategory')(x); applyType('accessory', x); }} />
-          </View>
-        )}
-        {isPhone ? (
-          <>
-            <View style={s.row}>
-              <Field style={{ flex: 1, marginRight: 8 }} label="IMEI 1 (Batch on invoice)" value={ln.imei} onChangeText={setL('imei')} keyboardType="number-pad" />
-              <Btn title="Scan" kind="ghost" onPress={() => setOcr('imei')} style={{ marginTop: 8 }} />
-            </View>
-            <View style={s.row}>
-              <Field style={{ flex: 1, marginRight: 8 }} label="IMEI 2 (dual SIM)" value={ln.imei2} onChangeText={setL('imei2')} keyboardType="number-pad" />
-              <Btn title="Scan" kind="ghost" onPress={() => setOcr('imei2')} style={{ marginTop: 8 }} />
-            </View>
-          </>
-        ) : isTv ? (
-          <View style={s.row}>
-            <Field style={{ flex: 1, marginRight: 8 }} label="Serial No (optional)" value={ln.serial} onChangeText={setL('serial')} autoCapitalize="characters" />
-            <Btn title="Scan" kind="ghost" onPress={() => setOcr('serial')} style={{ marginTop: 8 }} />
-          </View>
-        ) : null}
-        {isTv ? (
-          <>
-            <View style={s.row}>
-              <Field style={{ flex: 1, marginRight: 8 }} label="Brand" value={ln.brand} onChangeText={setL('brand')} />
-              <Field style={{ flex: 1 }} label="Inch" value={ln.inch} onChangeText={v => setL('inch')(v.replace(/[^\d.]/g, ''))} keyboardType="number-pad" />
-            </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
-              {INCH_OPTIONS.map(x => <Chip key={x} title={`${x} Inch`} on={ln.inch === x} onPress={() => setL('inch')(x)} />)}
-            </ScrollView>
-            <Field label="Model" value={ln.name} onChangeText={setL('name')} />
-          </>
-        ) : (
-          <>
-            <View style={s.row}>
-              <Field style={{ flex: 1, marginRight: 8 }} label="Brand" value={ln.brand} onChangeText={setL('brand')} />
-              <Field style={{ flex: 1 }} label={isUnit(ln.category) ? 'Model' : 'Item name'} value={ln.name} onChangeText={setL('name')} />
-            </View>
-            <View style={s.row}>
-              <Field style={{ flex: 1, marginRight: 8 }} label="Color" value={ln.color} onChangeText={setL('color')} />
-              <View style={{ flex: 1 }} />
-            </View>
-          </>
-        )}
-        {isPhone && (
-          <View>
-            <Field label="Memory (storage)" value={ln.storage} onChangeText={setL('storage')} placeholder="e.g. 128 GB" style={{ marginBottom: 6 }} />
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
-              {STORAGE_OPTIONS.map(r => <Chip key={r} title={r} on={ln.storage === r} onPress={() => setL('storage')(ln.storage === r ? '' : r)} />)}
-            </ScrollView>
-            <Field label="RAM" value={ln.ram} onChangeText={setL('ram')} placeholder="e.g. 8 GB" style={{ marginBottom: 6 }} />
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
-              {RAM_OPTIONS.map(r => <Chip key={r} title={r} on={ln.ram === r} onPress={() => setL('ram')(ln.ram === r ? '' : r)} />)}
-            </ScrollView>
-            <View style={s.row}>
-              <Field style={{ flex: 1, marginRight: 8 }} label="Serial No" value={ln.serial} onChangeText={setL('serial')} autoCapitalize="characters" />
-              <Btn title="Scan" kind="ghost" onPress={() => setOcr('serial')} style={{ marginTop: 8 }} />
-            </View>
-          </View>
-        )}
-        {/* no HSN / GST % box: both come from the item type and are still saved */}
-        <View style={s.row}>
-          <Field style={{ flex: 1, marginRight: 8 }} label="Purchase Price" value={ln.rate} onChangeText={setLRate} keyboardType="decimal-pad" />
-          <Field style={{ flex: 1 }} label="Selling Price (with GST)" value={ln.price} onChangeText={setLPrice} keyboardType="decimal-pad" />
-        </View>
-        {oneEach
-          ? <Field label={isTv ? 'Qty (1 per serial no)' : 'Qty'} value="1" editable={false} />
-          : <Field label="Qty" value={ln.qty} onChangeText={v => setL('qty')(v.replace(/\D/g, ''))} keyboardType="number-pad" />}
-  </>);
-
   // ---- "Add items by hand": its own page. The items added are listed at the top; Back returns to the invoice,
-  // where they are already under "Items on this Invoice". ----
+  // where they are already under "Items on this Invoice". Look = Stock -> Add New Stock (Yamuna, 2026-12-16):
+  // section captions, white cards, boxes with Scan inside, pill chips, and a fixed dark footer with the total of the
+  // item being typed + "Add to invoice". Field order unchanged (2026-12-13). ----
   if (entryPage && !viewing) {
     const added = groupRows(rows.filter(r => addedHere.includes(r.uid)));
+    const qtyN = oneEach ? 1 : Math.max(0, parseInt(ln.qty, 10) || 0);
+    const costN = Number(ln.rate) || 0, sellN = Number(ln.price) || 0;
+    const box = (label, value, onChange, o) => <FBox label={label} value={value} onChange={onChange} o={o} />;
+    const two = (x, y) => <View style={fm.two}>{x}{y}</View>;
     return (
-      <ScrollView keyboardShouldPersistTaps="handled">
-        <View style={pg.entryTop}>
-          <View style={{ flex: 1 }}>
-            <Text style={[pg.entryTitle, { flex: 0 }]}>Add Items By Hand</Text>
-            {!!addTo && <Text style={{ color: G.mute }}>{h.supplierName} {'\u00B7'} {tgt ? `Invoice ${tgt.invoice_no || '(no number)'}` : 'New invoice'}</Text>}
-          </View>
-        </View>
-        <GSection title={`Items added (${added.length})`}>
+      <View style={{ flex: 1 }}>
+      <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ width: '100%', maxWidth: 760, alignSelf: 'center', paddingBottom: 16 }}>
+        <Text style={pg.pageTitle}>Add Items By Hand</Text>
+        {!!addTo && <Text style={{ color: G.mute, marginTop: 2 }}>{h.supplierName} {'\u00B7'} {tgt ? `Invoice ${tgt.invoice_no || '(no number)'}` : 'New invoice'}</Text>}
+        <View style={{ height: 16 }} />
+
+        <Text style={fm.section}>{`ITEMS ADDED (${added.length})`}</Text>
+        <View style={[fm.card, { padding: added.length ? 6 : 14, gap: 0 }]}>
           {added.length ? added.map(([g, rs]) => (
             <ItemRow key={g} rs={rs} onPress={() => setOpenGroup(g)} onDelete={() => askDeleteGroup(g, rs)} />
-          )) : <Text style={[s.mute, { padding: 12 }]}>No items added yet. Fill in the item below and tap Add item to invoice.</Text>}
-        </GSection>
-        <GSection title="New item">
-          <View style={{ padding: 12 }}>
-            {entryFields}
-            <Btn title="Add item to invoice" onPress={addLine} />
+          )) : <Text style={{ color: C.mute, fontSize: 13 }}>No items added yet. Fill in the item below and tap Add to invoice.</Text>}
+        </View>
+
+        <Text style={fm.section}>ITEM TYPE</Text>
+        <View style={fm.card}>
+          <View style={fm.tabs}>
+            {CATEGORIES.map(c => (
+              <TouchableOpacity key={c.id} onPress={() => switchCat(c.id)} style={[pg.tab, ln.category === c.id && pg.tabOn]} activeOpacity={0.8}
+                accessibilityRole="button" accessibilityState={{ selected: ln.category === c.id }}>
+                <Text style={[pg.tabText, ln.category === c.id && { color: '#fff' }]}>{c.label}</Text>
+              </TouchableOpacity>
+            ))}
           </View>
-        </GSection>
-        <Btn title={added.length ? `Done: back to the invoice (${added.length} added)` : 'Back to the invoice'} kind="ghost" onPress={() => closeEntry()} style={{ marginBottom: 40 }} />
+        </View>
+
+        <Text style={fm.section}>{isPhone ? 'PHONE DETAILS' : isTv ? 'TV DETAILS' : 'ITEM DETAILS'}</Text>
+        <View style={fm.card}>
+          {isPhone ? (
+            <TouchableOpacity onPress={() => setOcr('all')} style={fm.scanLabel} activeOpacity={0.85} accessibilityRole="button">
+              <FontIcon name="upc-scan" size={18} color={G.dark} center />
+              <Text style={fm.scanLabelText}>Scan box label (auto-fill)</Text>
+            </TouchableOpacity>
+          ) : ln.category === 'accessory' ? (
+            <View style={fm.field}>
+              <Text style={fm.label}>Accessory Type</Text>
+              <SubcatChips value={ln.subcategory} onSelect={x => { setL('subcategory')(x); applyType('accessory', x); }} />
+            </View>
+          ) : null}
+          {isPhone ? (
+            <>
+              {box('IMEI 1 (Batch on invoice)', ln.imei, setL('imei'), { kb: 'number-pad', caps: 'none', code: true, onScan: () => setOcr('imei') })}
+              {box('IMEI 2 (Dual SIM)', ln.imei2, setL('imei2'), { kb: 'number-pad', caps: 'none', code: true, onScan: () => setOcr('imei2') })}
+            </>
+          ) : isTv ? box('Serial No (optional)', ln.serial, setL('serial'), { caps: 'characters', code: true, onScan: () => setOcr('serial') }) : null}
+          {isTv ? (
+            <>
+              {two(box('Brand', ln.brand, setL('brand'), { style: { flex: 1 } }),
+                box('Inch', ln.inch, v => setL('inch')(v.replace(/[^\d.]/g, '')), { kb: 'number-pad', style: { flex: 1 } }))}
+              <FChips list={INCH_OPTIONS} value={ln.inch} onPick={setL('inch')} lab={x => `${x} Inch`} />
+              {box('Model', ln.name, setL('name'))}
+            </>
+          ) : (
+            <>
+              {two(box('Brand', ln.brand, setL('brand'), { style: { flex: 1 } }),
+                box(isUnit(ln.category) ? 'Model' : 'Item Name', ln.name, setL('name'), { style: { flex: 1 } }))}
+              {two(box('Colour', ln.color, setL('color'), { style: { flex: 1 } }), <View style={{ flex: 1 }} />)}
+            </>
+          )}
+          {isPhone && (
+            <>
+              <View style={fm.field}>
+                {box('Memory (Storage)', ln.storage, setL('storage'), { placeholder: 'e.g. 128 GB', caps: 'characters' })}
+                <FChips list={STORAGE_OPTIONS} value={ln.storage} onPick={setL('storage')} />
+              </View>
+              <View style={fm.field}>
+                {box('RAM', ln.ram, setL('ram'), { placeholder: 'e.g. 8 GB', caps: 'characters' })}
+                <FChips list={RAM_OPTIONS} value={ln.ram} onPick={setL('ram')} />
+              </View>
+              {box('Serial No', ln.serial, setL('serial'), { caps: 'characters', code: true, onScan: () => setOcr('serial') })}
+            </>
+          )}
+        </View>
+
+        <Text style={fm.section}>PRICING</Text>
+        <View style={fm.card}>
+          {/* no HSN / GST % box: both come from the item type and are still saved */}
+          {two(box('Purchase Price', ln.rate, setLRate, { kb: 'decimal-pad', caps: 'none', placeholder: '\u20B9 0', style: { flex: 1 } }),
+            box('Selling Price (With GST)', ln.price, setLPrice, { kb: 'decimal-pad', caps: 'none', placeholder: '\u20B9 0', style: { flex: 1 } }))}
+          <View style={fm.qtyRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={fm.qtyLabel}>Quantity</Text>
+              <Text style={fm.qtyHint}>{oneEach ? (isTv ? '1 per serial no' : '1 per IMEI') : 'units on this invoice'}</Text>
+            </View>
+            {oneEach ? (
+              <View style={fm.locked}><FontIcon name="lock" size={13} color={C.mute} center /><Text style={fm.lockedText}>1</Text></View>
+            ) : (
+              <>
+                <TouchableOpacity onPress={() => setL('qty')(String(Math.max(1, qtyN - 1)))} style={fm.step} accessibilityLabel="One less">
+                  <Text style={fm.stepText}>{'\u2212'}</Text>
+                </TouchableOpacity>
+                <TextInput value={ln.qty} onChangeText={v => setL('qty')(v.replace(/\D/g, ''))} keyboardType="number-pad" accessibilityLabel="Quantity" style={fm.qtyInput} />
+                <TouchableOpacity onPress={() => setL('qty')(String(qtyN + 1))} style={fm.step} accessibilityLabel="One more">
+                  <Text style={fm.stepText}>+</Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </View>
+        </View>
+        <Btn title={added.length ? `Done: back to the invoice (${added.length} added)` : 'Back to the invoice'} kind="ghost" onPress={() => closeEntry()} />
       {!!openGroup && (
-        <ImportGroup items={(groups.find(([g]) => g === openGroup) || [null, null])[1]} allRows={rows}
+        <InvoiceItemPopup items={(groups.find(([g]) => g === openGroup) || [null, null])[1]} allRows={rows}
           onPatch={viewing ? persistPatch : patchRows} onRemove={removeRow} canDelete={!viewing} lockQty={!!viewing} onClose={() => setOpenGroup(null)} />
       )}
         {scanners}
       </ScrollView>
+      {/* fixed dark footer: the item being typed (qty x selling price, the purchase price when no selling price) + Add */}
+      <View style={[fm.footer, { marginHorizontal: -13, marginBottom: -13 }]}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={fm.totalLabel}>Total Item Cost</Text>
+          <Text style={fm.totalValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{'\u20B9'}{money(qtyN * (sellN || costN))}</Text>
+          <Text style={fm.totalHint}>{qtyN} {'\u00D7'} {'\u20B9'}{money(sellN || costN)}</Text>
+        </View>
+        <TouchableOpacity onPress={addLine} style={fm.save} activeOpacity={0.85} accessibilityRole="button">
+          <Text style={fm.saveText}>Add to invoice</Text>
+        </TouchableOpacity>
+      </View>
+      </View>
     );
   }
   return (
-    <ScrollView keyboardShouldPersistTaps="handled">
+    <View style={{ flex: 1 }}>
+    <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
       {/* the page title and the supplier in one line, like the shop line on Overview (Yamuna, 2026-12-15) */}
       <Text style={pg.pageTitle}>{viewing ? 'Supplier Invoice' : tgt ? 'Add Items' : imported ? 'Imported Invoice' : 'New Supplier Invoice'}</Text>
       {/* supplier at the left, our shop (the buyer) at the right, both like the shop line on Overview */}
@@ -1101,14 +1138,11 @@ export default function PurchaseScreen() {
       {viewing ? (<>
         <Btn title="Back to the supplier invoices" onPress={reset} style={{ marginBottom: 8 }} />
         <Btn title="Delete Supplier Invoice" kind="ghost" onPress={() => askDeletePurchase(view.p)} style={{ marginBottom: 40 }} />
-      </>) : (<>
-        {tgt
-          ? <Btn title={saving ? 'Saving...' : `Add ${rows.length} Item(s) To Invoice ${tgt.invoice_no || ''}`} onPress={() => saveAddTo(tgt)} disabled={saving} style={{ marginBottom: 8 }} />
-          : <Btn title={saving ? 'Saving...' : 'Save Supplier Invoice'} onPress={save} disabled={saving} style={{ marginBottom: 8 }} />}
-        <Btn title="Cancel" kind="ghost" onPress={reset} style={{ marginBottom: 40 }} />
-      </>)}
+      </>) : (
+        <Btn title="Cancel" kind="ghost" onPress={reset} style={{ marginBottom: 24 }} />
+      )}
       {!!openGroup && (
-        <ImportGroup items={(groups.find(([g]) => g === openGroup) || [null, null])[1]} allRows={rows}
+        <InvoiceItemPopup items={(groups.find(([g]) => g === openGroup) || [null, null])[1]} allRows={rows}
           onPatch={viewing ? persistPatch : patchRows} onRemove={removeRow} canDelete={!viewing} lockQty={!!viewing} onClose={() => setOpenGroup(null)} />
       )}
       {scanners}
@@ -1121,6 +1155,21 @@ export default function PurchaseScreen() {
         {!!addTo && <Text style={{ color: G.mute, marginTop: 4 }}>The invoice list shows this supplier's invoices of the shop picked here.</Text>}
       </EditPopup>
     </ScrollView>
+    {/* new invoice / adding to one: Total Selling Cost at the left and Save at the right, fixed under the page
+        (does not scroll; Yamuna, 2026-12-16) */}
+    {!viewing && (
+      <View style={[fm.footer, { marginHorizontal: -13, marginBottom: -13 }]}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={fm.totalLabel}>Total Selling Cost</Text>
+          <Text style={fm.totalValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{'\u20B9'}{money(totalSell)}</Text>
+          <Text style={fm.totalHint} numberOfLines={1}>{totalUnits} unit(s) {'\u00B7'} Purchase {'\u20B9'}{money(sum.total)}</Text>
+        </View>
+        <TouchableOpacity onPress={tgt ? () => saveAddTo(tgt) : save} disabled={saving} style={[fm.save, saving && { opacity: 0.6 }]} activeOpacity={0.85} accessibilityRole="button">
+          <Text style={fm.saveText}>{saving ? 'Saving...' : tgt ? `Add ${rows.length} item(s)` : 'Save'}</Text>
+        </TouchableOpacity>
+      </View>
+    )}
+    </View>
   );
 }
 
@@ -1383,12 +1432,23 @@ const pg = StyleSheet.create({
   radio: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: '#8A9692', alignItems: 'center', justifyContent: 'center', marginRight: 10 },
   radioDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#0A8F78' },
   itemsCap: { color: '#5F6B66', fontWeight: '700', fontSize: 12, letterSpacing: 0.4, paddingHorizontal: 12, paddingTop: 10 },
-  search: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderWidth: 1, borderColor: C.btn, borderRadius: 8, paddingLeft: 12, marginBottom: 10 },
+  search: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderWidth: 1.5, borderColor: C.line, borderRadius: 11, paddingLeft: 13, paddingRight: 3, minHeight: 46, marginBottom: 10 },
+  // Stock page look (2026-12-16)
+  tab: { flex: 1, minHeight: 38, borderWidth: 1.5, borderColor: C.line, borderRadius: 999, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  tabOn: { borderColor: C.btn, backgroundColor: C.btn },
+  tabText: { color: C.mute, fontSize: 13, fontWeight: '700' },
+  addNew: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 50, borderRadius: 12, backgroundColor: C.btn,
+    shadowColor: C.ink, shadowOpacity: 0.08, shadowRadius: 10, shadowOffset: { width: 0, height: 5 }, elevation: 2 },
+  addNewText: { color: '#fff', fontSize: 16, fontWeight: '800', marginLeft: 8, flexShrink: 1 },
+  controls: { paddingTop: 15, paddingHorizontal: 15, borderWidth: 1, borderColor: C.line, borderRadius: 15, backgroundColor: '#fff', overflow: 'hidden', marginBottom: 14,
+    shadowColor: C.ink, shadowOpacity: 0.04, shadowRadius: 11, shadowOffset: { width: 0, height: 7 }, elevation: 1 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', marginTop: 4, marginHorizontal: -15, paddingHorizontal: 15, paddingVertical: 8, borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.bg },
   entryTop: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, borderRadius: 10, paddingVertical: 6, paddingLeft: 12, paddingRight: 6, marginBottom: 10 },
   entryTitle: { flex: 1, fontSize: 16, fontWeight: '800', color: G.ink },
   entryX: { color: C.btn, fontSize: 22, fontWeight: '800' },
-  invCard: { backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: G.line, marginBottom: 10, overflow: 'hidden' },
-  supCard: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: G.line, marginBottom: 12, overflow: 'hidden', elevation: 2 },
+  invCard: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: G.line, marginBottom: 10, overflow: 'hidden' },
+  supCard: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: G.line, marginBottom: 13, overflow: 'hidden',
+    shadowColor: C.ink, shadowOpacity: 0.04, shadowRadius: 10, shadowOffset: { width: 0, height: 7 }, elevation: 1 },
   // page title and the supplier line (Overview style: D colours from Menu.js)
   pageTitle: { fontWeight: '800', color: D.ink, fontSize: 22, letterSpacing: -0.5, marginTop: 4 },
   supLine: { marginTop: 6, marginBottom: 12 },
@@ -1413,9 +1473,14 @@ const pg = StyleSheet.create({
   supName: { fontWeight: '800', color: G.ink, fontSize: 17, textDecorationLine: 'underline' },
   supHead: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, paddingHorizontal: 14, paddingVertical: 14 },
   pill: { backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#C6E6CF', paddingHorizontal: 12, paddingVertical: 4, marginLeft: 8 },
-  allTotal: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, borderRadius: 12, padding: 14, marginTop: 4 },
-  allPill: { backgroundColor: G.dark, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10, marginLeft: 12 },
-  invHead: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, paddingHorizontal: 14, paddingVertical: 10 },
+  totalBar: { flexDirection: 'row', alignItems: 'center', paddingVertical: 16, paddingHorizontal: 22, backgroundColor: '#0E2A3A', marginHorizontal: -13, marginBottom: -13 },
+  totalLabel: { color: '#fff', fontSize: 14, fontWeight: '800' },
+  totalSmall: { color: 'rgba(255,255,255,0.68)', fontSize: 11, marginTop: 4 },
+  totalValue: { color: '#fff', fontSize: 22, fontWeight: '800', letterSpacing: -0.6, marginLeft: 12, maxWidth: 230 },
+  allTotal: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, borderRadius: 14, padding: 15, marginTop: 4, borderWidth: 1, borderColor: '#C6E6CF' },
+  allPill: { backgroundColor: '#0E2A3A', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10, marginLeft: 12 },
+  invHead: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.line },
+  expand: { width: 29, height: 29, borderRadius: 8, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', marginLeft: 8 },
   banner: { flexDirection: 'row', backgroundColor: G.soft, borderColor: '#C6E6CF', borderWidth: 1, borderRadius: 10, padding: 12, marginBottom: 12 },
   bannerIcon: { fontSize: 26, color: G.dark, marginRight: 12 },
   infoRow: { flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 10, borderBottomWidth: 1, borderColor: G.line },
@@ -1427,25 +1492,25 @@ const pg = StyleSheet.create({
   tileWide: { width: '98%', margin: '1%' },
   strip: { backgroundColor: G.soft, borderRadius: 8, padding: 10, marginTop: 10 },
   item: { paddingHorizontal: 12, paddingVertical: 12, borderBottomWidth: 1, borderColor: G.line },
-  ic: { backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#EEF0F3', padding: 14, marginHorizontal: 8, marginVertical: 6,
-    shadowColor: '#0F172A', shadowOpacity: 0.06, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
-  icName: { fontWeight: '800', color: '#0F172A', fontSize: 18, marginRight: 8 },
+  ic: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#DAE5E2', padding: 14, marginHorizontal: 8, marginVertical: 6,
+    shadowColor: '#13282F', shadowOpacity: 0.06, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
+  icName: { fontWeight: '800', color: '#13282F', fontSize: 18, marginRight: 8 },
   icPill: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3 },
   icPillText: { fontWeight: '700', fontSize: 12 },
-  icBrand: { color: '#334155', fontWeight: '700', fontSize: 14 },
-  icSub: { color: '#64748B', fontSize: 14 },
-  icSep: { color: '#CBD5E1', fontSize: 14 },
+  icBrand: { color: '#13282F', fontWeight: '700', fontSize: 14 },
+  icSub: { color: '#5E7070', fontSize: 14 },
+  icSep: { color: '#A9BAB6', fontSize: 14 },
   icDot: { width: 9, height: 9, borderRadius: 5, marginRight: 5, borderWidth: 1, borderColor: 'rgba(0,0,0,0.08)' },
-  icDash: { borderBottomWidth: 1, borderStyle: 'dashed', borderColor: '#E2E8F0', marginVertical: 12 },
-  icQty: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F1F5F9', borderRadius: 999, paddingHorizontal: 5, paddingVertical: 4, borderWidth: 1, borderColor: '#E2E8F0' },
+  icDash: { borderBottomWidth: 1, borderStyle: 'dashed', borderColor: '#DAE5E2', marginVertical: 12 },
+  icQty: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F3F8F6', borderRadius: 999, paddingHorizontal: 5, paddingVertical: 4, borderWidth: 1, borderColor: '#DAE5E2' },
   icStep: { width: 26, height: 26, borderRadius: 13, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
-  icStepText: { fontSize: 16, fontWeight: '800', color: '#0F172A', lineHeight: 18 },
-  icQtyText: { color: '#64748B', fontSize: 14, marginHorizontal: 8 },
-  icTimes: { flex: 1, textAlign: 'center', color: '#CBD5E1', fontSize: 16, fontWeight: '700' },
-  icRate: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F8FAFC', borderRadius: 999, borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 12, paddingVertical: 7 },
-  icRateLabel: { color: '#94A3B8', fontSize: 11, fontWeight: '800', letterSpacing: 0.5, marginRight: 6 },
-  icHead: { color: '#94A3B8', fontSize: 12, fontWeight: '700', marginBottom: 4 },
-  icRateText: { color: '#0F172A', fontWeight: '800', fontSize: 16 },
+  icStepText: { fontSize: 16, fontWeight: '800', color: '#13282F', lineHeight: 18 },
+  icQtyText: { color: '#5E7070', fontSize: 14, marginHorizontal: 8 },
+  icTimes: { flex: 1, textAlign: 'center', color: '#A9BAB6', fontSize: 16, fontWeight: '700' },
+  icRate: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F3F8F6', borderRadius: 999, borderWidth: 1, borderColor: '#DAE5E2', paddingHorizontal: 12, paddingVertical: 7 },
+  icRateLabel: { color: '#5E7070', fontSize: 11, fontWeight: '800', letterSpacing: 0.5, marginRight: 6 },
+  icHead: { color: '#5E7070', fontSize: 12, fontWeight: '700', marginBottom: 4 },
+  icRateText: { color: '#13282F', fontWeight: '800', fontSize: 16 },
   icTotal: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#ECFDF3', borderWidth: 1, borderColor: '#BBF7D0', borderRadius: 12, padding: 12, marginTop: 12 },
   icEq: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#D1FAE5', alignItems: 'center', justifyContent: 'center', marginRight: 10 },
   icTotalAmt: { color: '#0E7A4F', fontWeight: '800', fontSize: 18, marginLeft: 8 },

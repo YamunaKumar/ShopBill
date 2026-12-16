@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { db, deleteInvoice, updateInvoice } from '../db';
 import { currentMember } from '../sync';
@@ -7,6 +7,7 @@ import { TrashIcon } from '../ImportGroup';
 import { money } from '../invoice';
 import { G } from '../InvoiceUI';
 import { DocIcon } from '../Icons';
+import FontIcon from '../FontIcon';
 import { Dropdown, s, C, SearchBox } from '../ui';
 import { logAct } from '../activityLog';
 
@@ -85,7 +86,7 @@ const InvoiceCard = React.memo(({ i, lines, onOpen, onDelete, onDeleteLine }) =>
     <View style={{ flex: 1, marginRight: 8 }}>
       <Text style={st.no}>{i.number}</Text>
       <Text style={st.shop} numberOfLines={2}>Shop: <Text style={{ fontWeight: '700' }}>{i.sname || '-'}</Text></Text>
-      <Text style={s.mute} numberOfLines={1}>{[i.cname || 'Walk-in', dmy(i.date), i.pay_mode].filter(Boolean).join(' • ')}</Text>
+      <Text style={s.mute} numberOfLines={2}>{[i.cname || 'Walk-in', dmy(i.date), i.pay_mode].filter(Boolean).join(' • ')}</Text>
     </View>
     <View style={st.amt}><Text style={st.amtT}>{'₹ '}{money(i.total)}</Text></View>
     {onDelete ? (
@@ -93,7 +94,7 @@ const InvoiceCard = React.memo(({ i, lines, onOpen, onDelete, onDeleteLine }) =>
         <TrashIcon color={C.warn} size={20} />
       </TouchableOpacity>
     ) : null}
-    <Text style={st.arrow}>{'›'}</Text>
+    <View style={st.arrow}><FontIcon name="chevron-right" size={14} color={C.mute} center /></View>
   </TouchableOpacity>
   {(lines || []).map(l => (
     <View key={l.id} style={st.line}>
@@ -156,44 +157,86 @@ export default function InvoicesScreen({ navigation, route }) {
     return out.sort(by);
   }, [list, q, shop, date, sort]);
 
+  const narrow = useWindowDimensions().width <= 600;
   const open = useCallback(i => navigation.navigate('InvoiceDetail', { id: i.id, number: i.number }), [navigation]);
 
   return (
-    <View style={s.screen}>
+    <View style={[s.screen, { padding: 0 }]}>
       {(
-        <FlatList data={shown} keyExtractor={i => String(i.id)} keyboardShouldPersistTaps="handled"
+        <FlatList style={{ flex: 1 }} data={shown} keyExtractor={i => String(i.id)} keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[narrow ? { padding: 13, paddingTop: 18 } : { padding: 24, paddingTop: 34 }, { width: '100%', maxWidth: 1000, alignSelf: 'center' }]}
           ListHeaderComponent={
-            <View>
-              <SearchBox style={{ marginBottom: 10 }} value={q} onChangeText={setQ} placeholder="Search by Invoice No., Customer or Shop" />
-              <View style={s.row}>
-                <View style={{ flex: 1, marginRight: 8 }}><Dropdown value={shop} options={shops} onSelect={setShop} /></View>
-                <View style={{ flex: 1 }}><Dropdown value={date} options={DATES} onSelect={setDate} /></View>
-              </View>
-              <View style={[s.row, { justifyContent: 'space-between' }]}>
-                <Text style={st.count}>{shown.length} Invoice{shown.length === 1 ? '' : 's'}</Text>
-                <View style={{ width: 190 }}><Dropdown value={sort} options={SORTS} onSelect={setSort} /></View>
+            // Stock page look (2026-12-16): one white filter card; the count + sort in its grey foot
+            <View style={{ marginBottom: 12 }}>
+              {!narrow && (
+                <View style={{ marginBottom: 20 }}>
+                  <Text style={st.eyebrow}>EVERY BILL. EVERY RUPEE.</Text>
+                  <Text style={st.headCopy}>Every bill you made, ready to open, print or share.</Text>
+                </View>
+              )}
+              <View style={st.controls}>
+                <SearchBox style={{ marginBottom: 10 }} value={q} onChangeText={setQ} placeholder="Search by Invoice No., Customer or Shop" />
+                <View style={s.row}>
+                  <View style={{ flex: 1, marginRight: 8 }}><Dropdown value={shop} options={shops} onSelect={setShop} /></View>
+                  <View style={{ flex: 1 }}><Dropdown value={date} options={DATES} onSelect={setDate} /></View>
+                </View>
+                <View style={st.meta}>
+                  <Text style={{ flex: 1, color: C.mute, fontSize: 13 }}>
+                    <Text style={st.count}>{shown.length} invoice{shown.length === 1 ? '' : 's'}</Text>
+                  </Text>
+                  <Dropdown inline value={sort} options={SORTS} onSelect={setSort} />
+                </View>
               </View>
             </View>}
-          ListEmptyComponent={<Text style={s.mute}>{list.length ? 'No invoices match.' : 'No customer invoices yet. Create one from New bill.'}</Text>}
+          ListEmptyComponent={
+            <View style={st.empty}>
+              <View style={st.emptyIcon}><DocIcon /></View>
+              <Text style={st.emptyTitle}>{list.length ? 'No Matching Invoices' : 'No Customer Invoices Yet'}</Text>
+              <Text style={st.emptyText}>{list.length ? 'Try another search, shop or date.' : 'Create one from New Bill.'}</Text>
+            </View>}
           renderItem={({ item }) => <InvoiceCard i={item} lines={linesOf[item.id]} onOpen={open}
             onDelete={canDelete ? x => askDeleteInvoice(x, () => setReload(n => n + 1)) : null}
             onDeleteLine={canDelete ? (x, l, ls) => askDeleteLine(x, l, ls, () => setReload(n => n + 1)) : null} />} />
+      )}
+      {/* the total of the listed invoices: fixed at the bottom, does not scroll (Stock page Total bar, Yamuna 2026-12-16) */}
+      {!!shown.length && (
+        <View style={st.totalBar}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={st.totalLabel}>Total Invoice Amount</Text>
+            <Text style={st.totalSmall} numberOfLines={1}>{shown.length} invoice{shown.length === 1 ? '' : 's'} · {q.trim() || shop !== 'all' || date !== 'all' ? 'Invoices listed' : 'All invoices'}</Text>
+          </View>
+          <Text style={st.totalValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>₹{money(shown.reduce((n, i) => n + (Number(i.total) || 0), 0))}</Text>
+        </View>
       )}
     </View>
   );
 }
 
 const st = StyleSheet.create({
-  cardWrap: { backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: G.line, marginBottom: 10, elevation: 1, overflow: 'hidden' },
-  card: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', padding: 12 },
-  line: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, paddingHorizontal: 12, borderTopWidth: 1, borderTopColor: G.line, backgroundColor: '#FAFCFB' },
-  lineName: { color: G.ink, fontWeight: '700', fontSize: 14 },
-  lineAmt: { color: G.green, fontWeight: '700', fontSize: 13 },
-  docBox: { width: 46, height: 46, borderRadius: 8, backgroundColor: G.head, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
-  no: { fontSize: 16, fontWeight: '800', color: G.ink },
-  shop: { color: G.green, fontSize: 13, marginVertical: 1 },
-  amt: { backgroundColor: G.greenBg, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
-  amtT: { color: G.green, fontWeight: '800', fontSize: 15 },
-  arrow: { fontSize: 26, color: G.ink, marginLeft: 8 },
-  count: { fontSize: 17, fontWeight: '700', color: C.ink, marginBottom: 10 },
+  totalBar: { flexDirection: 'row', alignItems: 'center', paddingVertical: 16, paddingHorizontal: 22, backgroundColor: '#0E2A3A' },
+  totalLabel: { color: '#fff', fontSize: 14, fontWeight: '800' },
+  totalSmall: { color: 'rgba(255,255,255,0.68)', fontSize: 11, marginTop: 4 },
+  totalValue: { color: '#fff', fontSize: 22, fontWeight: '800', letterSpacing: -0.6, marginLeft: 12, maxWidth: 230 },
+  eyebrow: { color: '#064A47', fontSize: 10, fontWeight: '800', letterSpacing: 1.8, marginBottom: 8 },
+  headCopy: { color: C.mute, marginTop: 4, fontSize: 14 },
+  controls: { paddingTop: 15, paddingHorizontal: 15, borderWidth: 1, borderColor: C.line, borderRadius: 15, backgroundColor: '#fff', overflow: 'hidden',
+    shadowColor: C.ink, shadowOpacity: 0.04, shadowRadius: 11, shadowOffset: { width: 0, height: 7 }, elevation: 1 },
+  meta: { flexDirection: 'row', alignItems: 'center', marginTop: 4, marginHorizontal: -15, paddingHorizontal: 15, paddingVertical: 8, borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.bg },
+  cardWrap: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: C.line, marginBottom: 12, overflow: 'hidden',
+    shadowColor: C.ink, shadowOpacity: 0.04, shadowRadius: 10, shadowOffset: { width: 0, height: 7 }, elevation: 1 },
+  card: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', paddingVertical: 15, paddingHorizontal: 14 },
+  line: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, paddingHorizontal: 12, marginHorizontal: 12, marginBottom: 8, borderWidth: 1, borderColor: C.line, borderRadius: 10, backgroundColor: C.bg },
+  lineName: { color: C.ink, fontWeight: '800', fontSize: 13 },
+  lineAmt: { color: '#064A47', fontWeight: '800', fontSize: 13 },
+  docBox: { width: 43, height: 43, borderRadius: 11, backgroundColor: '#E0F4EE', alignItems: 'center', justifyContent: 'center', marginRight: 12 },
+  no: { fontSize: 16, fontWeight: '800', color: C.ink, letterSpacing: -0.2 },
+  shop: { color: '#064A47', fontSize: 12, marginVertical: 3 },
+  amt: { paddingHorizontal: 2 },
+  amtT: { color: '#064A47', fontWeight: '800', fontSize: 16, letterSpacing: -0.3 },
+  arrow: { width: 28, height: 28, borderRadius: 8, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', marginLeft: 8 },
+  count: { fontSize: 14, fontWeight: '800', color: C.ink },
+  empty: { alignItems: 'center', paddingVertical: 42, paddingHorizontal: 20, borderWidth: 1, borderStyle: 'dashed', borderColor: '#A9D3C7', borderRadius: 14, backgroundColor: '#fff' },
+  emptyIcon: { width: 56, height: 56, borderRadius: 14, backgroundColor: '#E0F4EE', alignItems: 'center', justifyContent: 'center' },
+  emptyTitle: { marginTop: 15, fontSize: 17, fontWeight: '800', color: C.ink },
+  emptyText: { marginTop: 7, color: C.mute, fontSize: 13, textAlign: 'center' },
 });

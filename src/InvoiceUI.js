@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { titleCase } from './ui';
+import FontIcon from './FontIcon';
 
 // Building blocks of the supplier invoice page: a section with a dark green header (icon, title, pencil, chevron),
 // a value tile, a small badge and a green total box.
-export const G = { head: '#E2F1EB', dark: '#0E5A3C', soft: '#E6F4EA', green: '#1B7A3E', greenBg: '#DDF3E2', ink: '#14213D', mute: '#5F6B66', line: '#DCE5DF' };
+export const G = { head: '#E2F1EB', dark: '#0E5A3C', soft: '#E6F4EA', green: '#1B7A3E', greenBg: '#DDF3E2', ink: '#13282F', mute: '#5E7070', line: '#DAE5E2' };
 
 // chevron drawn with two borders of a turned square: up when open, down when closed
 export const Chevron = ({ up, color = '#0E5A3C' }) => (
@@ -30,7 +31,14 @@ export function GSection({ icon, title, onEdit, editing, startOpen = true, actio
           </TouchableOpacity>
         )}
         {action || null}
-        <TouchableOpacity onPress={() => setOn(x => !x)} hitSlop={8} style={st.btn}><Chevron up={on} /></TouchableOpacity>
+        <TouchableOpacity onPress={() => setOn(x => !x)} hitSlop={8} style={st.btn} accessibilityLabel={on ? 'Fold' : 'Open'}>
+          {/* the Stock page arrow box (2026-12-16) */}
+          <View style={[st.expand, on && { backgroundColor: '#fff' }]}>
+            <View style={{ transform: [{ rotate: on ? '180deg' : '0deg' }] }}>
+              <FontIcon name="chevron-down" size={15} color={on ? G.dark : G.mute} center />
+            </View>
+          </View>
+        </TouchableOpacity>
       </View>
       {on && <View>{children}</View>}
     </View>
@@ -53,14 +61,17 @@ export const Badge = ({ text }) => (
 );
 
 const st = StyleSheet.create({
-  section: { backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: G.line, marginBottom: 12, overflow: 'hidden', elevation: 1 },
-  head: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, paddingLeft: 14, paddingRight: 6, minHeight: 48 },
+  // Stock page look (2026-12-16): rounded white cards with a soft shadow, bold titles
+  section: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: G.line, marginBottom: 13, overflow: 'hidden',
+    shadowColor: G.ink, shadowOpacity: 0.04, shadowRadius: 10, shadowOffset: { width: 0, height: 6 }, elevation: 1 },
+  head: { flexDirection: 'row', alignItems: 'center', backgroundColor: G.head, paddingLeft: 15, paddingRight: 8, minHeight: 50 },
   icon: { color: G.dark, fontSize: 18, marginRight: 12, width: 24, textAlign: 'center' },
-  title: { color: G.ink, fontSize: 17, fontWeight: '700', flexShrink: 1 },
-  btn: { width: 38, height: 38, borderRadius: 6, alignItems: 'center', justifyContent: 'center' },
-  tile: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F2F5F3', borderRadius: 8, borderWidth: 1, borderColor: G.line, padding: 10 },
+  title: { color: G.ink, fontSize: 16, fontWeight: '800', flexShrink: 1, letterSpacing: -0.2 },
+  btn: { width: 38, height: 38, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  expand: { width: 29, height: 29, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.6)', alignItems: 'center', justifyContent: 'center' },
+  tile: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: G.line, padding: 12 },
   tileIcon: { fontSize: 20, color: G.dark, marginRight: 10 },
-  tileLabel: { color: G.mute, fontSize: 12 },
-  tileValue: { color: G.ink, fontSize: 15, fontWeight: '700', marginTop: 2 },
+  tileLabel: { color: G.mute, fontSize: 11, fontWeight: '700' },
+  tileValue: { color: G.ink, fontSize: 16, fontWeight: '800', marginTop: 3, letterSpacing: -0.2 },
   badge: { backgroundColor: G.soft, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 2, marginLeft: 8 },
 });

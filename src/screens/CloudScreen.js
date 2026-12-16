@@ -1,22 +1,23 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { allShops } from '../db';
 import { fmtShow } from '../dt';
 import { GSection, G } from '../InvoiceUI';
+import FontIcon from '../FontIcon';
+import { fm } from '../FormUI';
+import { P } from '../StockItemPopup';
 import { Btn, Dropdown, Field, Segmented, s, C } from '../ui';
 import {
-  cleanProjectUrl, cloudConfig, currentMember, eraseThisDevice, lastEmail, inviteStaff, inviteStaffPhone, linkPhone, onSyncStatus, saveCloudConfig, signIn, signOut, signUp,
+  currentMember, eraseThisDevice, lastEmail, inviteStaff, inviteStaffPhone, linkPhone, onSyncStatus, signIn, signOut, signUp,
   signedInUser, staffList, syncNow, verifyLinkPhone,
 } from '../sync';
 
-// Cloud sync settings: the Supabase project (URL + anon key), sign-in, the sync status with "Sync now", and (owner)
+// Cloud sync settings (the Supabase project is built in, src/cloudDefaults.js; its section removed 2026-12-16): sign-in, the sync status with "Sync now", and (owner)
 // adding staff for a shop. One-time setup in Supabase: run supabase/schema.sql in its SQL Editor.
 const STATE = { off: 'Signed out: sign in below to sync', syncing: 'Syncing...', ok: 'Up to date', error: 'Last sync failed' };
 
 export default function CloudScreen() {
-  const [url, setUrl] = useState('');
-  const [key, setKey] = useState('');
   const [email, setEmail] = useState('');
   const [pw, setPw] = useState('');
   const [me, setMe] = useState(null);       // signed in: { email, phone }
@@ -34,8 +35,6 @@ export default function CloudScreen() {
   const [showMore, setShowMore] = useState(false); // signed in: only the sync status, the rest behind "Account and settings"
 
   const refresh = useCallback(async () => {
-    const c = await cloudConfig();
-    setUrl(c.url); setKey(c.key);
     const last = await lastEmail();
     setEmail(e => e || last);
     setMe(await signedInUser().catch(() => null));
@@ -52,35 +51,36 @@ export default function CloudScreen() {
     finally { setBusy(false); }
   };
 
-  const saveProject = () => {
-    const clean = cleanProjectUrl(url);
-    if (!/^https:\/\/[^/]+\.supabase\.co$/i.test(clean)) return Alert.alert('Check the project URL', 'It looks like https://abcd1234.supabase.co (Supabase > Project Settings > API). Nothing after ".co".');
-    setUrl(clean);
-    if (key.trim().length < 20) return Alert.alert('Check the anon key', 'Copy the "anon public" key from Supabase > Project Settings > API.');
-    run(() => saveCloudConfig(url, key), 'Project saved. Now sign in.');
-  };
+
   const member = currentMember();
   const shopName = uid => (shops.find(x => x.uid === uid) || {}).name || 'a shop';
 
   return (
-    <ScrollView style={s.screen} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 30 }}>
-      <GSection title="Sync status">
-        <View style={{ padding: 12 }}>
-          <View style={[st2.state, st.state === 'ok' && { backgroundColor: G.greenBg }, st.state === 'error' && { backgroundColor: '#FDECEA' }]}>
-            <Text style={[st2.stateT, st.state === 'ok' && { color: G.green }, st.state === 'error' && { color: C.warn }]}>{STATE[st.state] || STATE.off}</Text>
+    <ScrollView style={s.screen} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 30, width: '100%', maxWidth: 760, alignSelf: 'center' }}>
+      {/* Stock page look (Yamuna, 2026-12-16): caption + white card for the sync status, the rest in folding sections */}
+      <Text style={fm.section}>SYNC STATUS</Text>
+      <View style={[fm.card, { gap: 12 }]}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <View style={[st2.icon, st.state === 'error' && { backgroundColor: '#FBEAE7' }]}>
+            <FontIcon name="cloud-arrow-up" size={22} color={st.state === 'error' ? P.danger : P.dark} center />
           </View>
-          <Text style={s.mute}>Last sync: {st.lastOk ? fmtShow(st.lastOk) : '-'}</Text>
-          <Text style={s.mute}>Changes waiting to be sent: {st.pending ?? '-'}</Text>
-          {!!st.error && <Text style={{ color: C.warn, marginTop: 4 }}>{st.error}</Text>}
-          <Text style={[s.mute, { marginTop: 6, fontSize: 12 }]}>Syncs by itself after every bill, supplier invoice, category and stock transfer, when the app opens, and every 5 minutes.</Text>
-          <Btn title="Sync now" onPress={() => run(syncNow, r => (r ? `Sent ${r.pushed}, received ${r.pulled} change(s).` : 'Not synced: set up the project and sign in first.'))}
-            disabled={busy} style={{ marginTop: 10 }} />
-          {!!me && (
-            <Btn title={showMore ? 'Hide account and settings' : 'Account and settings'} kind="ghost"
-              onPress={() => setShowMore(v => !v)} style={{ marginTop: 8 }} />
-          )}
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={[st2.big, st.state === 'ok' && { color: P.dark }, st.state === 'error' && { color: P.danger }]}>{STATE[st.state] || STATE.off}</Text>
+            {!!me && <Text style={st2.who} numberOfLines={1}>{me.phone ? `+91 ${me.phone}` : me.email}</Text>}
+          </View>
         </View>
-      </GSection>
+        <View style={fm.two}>
+          <View style={st2.tile}><Text style={st2.tileK}>Last Sync</Text><Text style={st2.tileV} numberOfLines={1}>{st.lastOk ? fmtShow(st.lastOk) : '-'}</Text></View>
+          <View style={st2.tile}><Text style={st2.tileK}>Waiting To Send</Text><Text style={st2.tileV}>{st.pending ?? '-'}</Text></View>
+        </View>
+        {!!st.error && <Text style={{ color: P.danger }}>{st.error}</Text>}
+        <Text style={[s.mute, { fontSize: 12 }]}>Syncs by itself after every bill, supplier invoice, category and stock transfer, when the app opens, and every 5 minutes.</Text>
+        <Btn title="Sync now" onPress={() => run(syncNow, r => (r ? `Sent ${r.pushed}, received ${r.pulled} change(s).` : 'Not synced: set up the project and sign in first.'))}
+          disabled={busy} />
+        {!!me && (
+          <Btn title={showMore ? 'Hide account and settings' : 'Account and settings'} kind="ghost" onPress={() => setShowMore(v => !v)} />
+        )}
+      </View>
 
       {(!me || showMore) && (<>
       <GSection title="Account" startOpen={!me}>
@@ -164,22 +164,16 @@ export default function CloudScreen() {
         </GSection>
       )}
 
-      <GSection title="Supabase project" startOpen={false}>
-        <View style={{ padding: 12 }}>
-          <Field label="Project URL" value={url} onChangeText={setUrl} autoCapitalize="none" placeholder="https://xxxx.supabase.co" />
-          <Text style={s.label}>Anon Public Key</Text>
-          <TextInput style={[s.input, { marginBottom: 10 }]} value={key} onChangeText={setKey} autoCapitalize="none" secureTextEntry placeholder="eyJhbGciOi..." placeholderTextColor="#8A9692" />
-          <Btn title="Save project" onPress={saveProject} disabled={busy} />
-          <Text style={[s.mute, { fontSize: 12, marginTop: 6 }]}>Supabase {'>'} Project Settings {'>'} API. Once set up, every new bill takes its number from the cloud, so billing needs internet.</Text>
-        </View>
-      </GSection>
       </>)}
     </ScrollView>
   );
 }
 
 const st2 = StyleSheet.create({
-  state: { backgroundColor: G.soft, borderRadius: 8, padding: 10, marginBottom: 8 },
-  stateT: { fontSize: 16, fontWeight: '800', color: G.ink },
   big: { fontSize: 16, fontWeight: '800', color: G.ink },
+  who: { fontSize: 13, color: P.muted, marginTop: 2 },
+  icon: { width: 46, height: 46, borderRadius: 13, backgroundColor: P.soft, alignItems: 'center', justifyContent: 'center' },
+  tile: { flex: 1, borderRadius: 12, backgroundColor: P.soft, paddingVertical: 10, paddingHorizontal: 12 },
+  tileK: { fontSize: 11, fontWeight: '700', color: P.dark },
+  tileV: { fontSize: 15, fontWeight: '800', color: P.ink, marginTop: 3 },
 });

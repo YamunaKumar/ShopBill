@@ -1,10 +1,12 @@
 import React, { useCallback, useState } from 'react';
-import { ScrollView, Text, TouchableOpacity, Alert, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, Alert, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { db, deleteShop } from '../db';
 import { currentMember } from '../sync';
 import { TrashIcon } from '../ImportGroup';
-import { Btn, Card, Field, H, s, C } from '../ui';
+import FontIcon from '../FontIcon';
+import { FBox, fm } from '../FormUI';
+import { P } from '../StockItemPopup';
 import { gstinValid } from '../invoiceParse';
 import { logAct } from '../activityLog';
 
@@ -64,37 +66,96 @@ export default function ShopScreen({ onChanged }) {
   const canDelete = currentMember()?.role !== 'staff' && shops.length > 1;
 
   if (!f) return null;
+  const box = (label, k, o) => <FBox label={label} value={f[k] || ''} onChange={set(k)} o={o} />;
+  // Stock page look (Yamuna, 2026-12-16): Add Another Shop on top, the shops as cards (tap = edit it), the details in
+  // white cards with captions, and a fixed dark footer with the shop + Save (does not scroll)
   return (
-    <ScrollView style={s.screen} keyboardShouldPersistTaps="handled">
-      <H>Shop profiles</H>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginBottom: 8 }}>
-        {shops.map(x => (
-          <TouchableOpacity key={x.id} onPress={() => setF(x)}
-            style={[s.chip, f.id === x.id && { borderColor: C.btn, borderWidth: 2 }, { marginBottom: 8 }]}>
-            <Text style={{ color: C.ink }}>{x.name}{x.active ? '  (billing now)' : ''}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-      <Card>
-        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
-          <Text style={{ flex: 1, fontSize: 17, fontWeight: '800', color: C.ink }} numberOfLines={1}>{f.name || 'Shop'}</Text>
+    <View style={{ flex: 1, backgroundColor: P.canvas }}>
+      <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ padding: 13, paddingBottom: 20, width: '100%', maxWidth: 760, alignSelf: 'center' }}>
+        <TouchableOpacity onPress={add} style={sh.addNew} activeOpacity={0.85} accessibilityRole="button">
+          <FontIcon name="plus" size={18} color="#fff" center />
+          <Text style={sh.addNewText}>Add Another Shop</Text>
+        </TouchableOpacity>
+
+        <Text style={fm.section}>{`YOUR SHOPS (${shops.length})`}</Text>
+        <View style={{ gap: 8, marginBottom: 20 }}>
+          {shops.map(x => {
+            const on = f.id === x.id;
+            return (
+              <TouchableOpacity key={x.id} onPress={() => setF(x)} activeOpacity={0.85} style={[sh.shop, on && sh.shopOn]}
+                accessibilityRole="button" accessibilityState={{ selected: on }}>
+                <View style={[sh.shopIcon, on && { backgroundColor: P.primary }]}>
+                  <FontIcon name="shop" size={19} color={on ? '#fff' : P.dark} center />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={sh.shopName} numberOfLines={1}>{x.name || 'Shop'}</Text>
+                  <Text style={[sh.shopSub, !x.gstin && { color: P.danger }]} numberOfLines={1}>{x.gstin ? `GSTIN ${x.gstin}` : 'GSTIN not set'}</Text>
+                </View>
+                {!!x.active && <View style={sh.pill}><View style={sh.dot} /><Text style={sh.pillText}>Billing</Text></View>}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <Text style={[fm.section, { flex: 1 }]}>SHOP DETAILS</Text>
           {canDelete && (
-            <TouchableOpacity onPress={askDelete} hitSlop={10} accessibilityLabel="Delete shop">
-              <TrashIcon color={C.warn} size={22} />
+            <TouchableOpacity onPress={askDelete} hitSlop={10} accessibilityLabel="Delete shop" style={{ marginBottom: 9, marginRight: 4 }}>
+              <TrashIcon color={P.danger} size={20} />
             </TouchableOpacity>
           )}
         </View>
-        <Field label="Shop name" value={f.name} onChangeText={set('name')} />
-        <Field label="Address" value={f.address} onChangeText={set('address')} multiline />
-        <Field label="Phone / email" value={f.phone} onChangeText={set('phone')} />
-        <Field label="GST number (GSTIN) - required, unique" value={f.gstin} onChangeText={set('gstin')} autoCapitalize="characters" maxLength={15} />
-        <Field label="State code (first 2 digits of GSTIN)" value={f.state_code} onChangeText={set('state_code')} keyboardType="number-pad" maxLength={2} />
-        <Field label="Invoice prefix" value={f.prefix} onChangeText={set('prefix')} autoCapitalize="characters" />
-        <Field label="Terms printed on invoice" value={f.terms} onChangeText={set('terms')} multiline />
-        <Btn title="Save shop details" onPress={save} />
-        {!f.active && <Btn title="Use this shop for billing" kind="ghost" onPress={() => activate(f.id)} style={{ marginTop: 8 }} />}
-      </Card>
-      <Btn title="Add another shop profile" kind="ghost" onPress={add} style={{ marginBottom: 30 }} />
-    </ScrollView>
+        <View style={fm.card}>
+          {box('Shop Name', 'name')}
+          {box('Address', 'address', { multiline: true, caps: 'sentences' })}
+          {box('Phone / Email', 'phone', { caps: 'none' })}
+          <View style={fm.two}>
+            {box('GSTIN (Required, Unique)', 'gstin', { caps: 'characters', code: true, maxLength: 15, style: { flex: 2 } })}
+            {box('State Code', 'state_code', { kb: 'number-pad', maxLength: 2, style: { flex: 1 } })}
+          </View>
+        </View>
+
+        <Text style={fm.section}>INVOICE</Text>
+        <View style={fm.card}>
+          {box('Invoice Prefix', 'prefix', { caps: 'characters' })}
+          {box('Terms Printed On Invoice', 'terms', { multiline: true, caps: 'sentences' })}
+        </View>
+
+        {f.active
+          ? <View style={sh.note}><FontIcon name="check" size={16} color={P.dark} center /><Text style={sh.noteText}>This shop is used for billing.</Text></View>
+          : <TouchableOpacity onPress={() => activate(f.id)} style={sh.ghost} activeOpacity={0.85} accessibilityRole="button">
+              <Text style={sh.ghostText}>Use this shop for billing</Text>
+            </TouchableOpacity>}
+      </ScrollView>
+
+      <View style={fm.footer}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={fm.totalLabel}>{f.active ? 'Billing Shop' : 'Shop'}</Text>
+          <Text style={[fm.totalValue, { fontSize: 19 }]} numberOfLines={1}>{f.name || 'Shop'}</Text>
+          <Text style={fm.totalHint} numberOfLines={1}>{f.gstin ? `GSTIN ${f.gstin}` : 'GSTIN not set'}</Text>
+        </View>
+        <TouchableOpacity onPress={save} style={fm.save} activeOpacity={0.85} accessibilityRole="button">
+          <Text style={fm.saveText}>Save</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
   );
 }
+
+const sh = StyleSheet.create({
+  addNew: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 50, borderRadius: 12, backgroundColor: P.primary, marginBottom: 20 },
+  addNewText: { color: '#fff', fontSize: 15, fontWeight: '800' },
+  shop: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 14, borderWidth: 1.5, borderColor: P.line, backgroundColor: P.surface },
+  shopOn: { borderColor: P.primary, backgroundColor: '#F2FAF7' },
+  shopIcon: { width: 40, height: 40, borderRadius: 11, backgroundColor: P.soft, alignItems: 'center', justifyContent: 'center' },
+  shopName: { fontSize: 15, fontWeight: '800', color: P.ink },
+  shopSub: { fontSize: 12, color: P.muted, marginTop: 2 },
+  pill: { flexDirection: 'row', alignItems: 'center', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: P.soft },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: P.primary, marginRight: 6 },
+  pillText: { fontSize: 12, fontWeight: '700', color: P.dark },
+  note: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 12, backgroundColor: P.soft },
+  noteText: { color: P.dark, fontWeight: '700', fontSize: 13 },
+  ghost: { minHeight: 48, borderRadius: 12, borderWidth: 1.5, borderColor: P.primary, alignItems: 'center', justifyContent: 'center', backgroundColor: P.surface },
+  ghostText: { color: P.primary, fontSize: 15, fontWeight: '800' },
+});

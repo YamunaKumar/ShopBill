@@ -2,7 +2,9 @@ import React from 'react';
 import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { catLabel } from './catalog';
 import { money } from './invoice';
-import { G } from './InvoiceUI';
+import { G as G2 } from './InvoiceUI';
+// New Bill only: its colours from before 2026-12-16 (Yamuna: do not change New Bill)
+const G = { ...G2, ink: '#14213D', mute: '#5F6B66', line: '#DCE5DF' };
 import { Btn } from './ui';
 
 // A bill line's details (read-only): what the stock item is.
@@ -31,7 +33,7 @@ export default function ItemInfo({ item, onClose }) {
                 <Text style={{ flex: 1, color: G.ink, fontWeight: '600' }}>{v || '-'}</Text>
               </View>
             ))}
-            <Btn title="Close" onPress={onClose} style={{ marginTop: 14 }} />
+            <Btn classic title="Close" onPress={onClose} style={{ marginTop: 14 }} />
           </ScrollView>
         </View>
       </View>

@@ -81,12 +81,14 @@ export default function ReportsScreen() {
 
   if (staff) return <View style={s.screen}><Text style={s.mute}>Reports are only for the shop owner.</Text></View>;
   return (
-    <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
+    <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
       {/* which report */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
         {REPORTS.filter(r => !r.hidden).map(r => <Chip key={r.id} title={r.label} on={rep === r.id} onPress={() => setRep(r.id)} />)}
       </ScrollView>
-      {/* shop and period */}
+      {/* shop and period: one white filter card (Stock page look, 2026-12-16) */}
+      <View style={st.controls}>
       <View style={[s.row, { flexWrap: 'wrap' }]}>
         <View style={{ flex: 1, minWidth: 160, marginRight: 8 }}>
           <Dropdown label="Shop" value={shop} onSelect={setShop} options={[{ id: 'all', label: 'All shops' }, ...shops.map(x => ({ id: x.id, label: x.name }))]} />
@@ -103,6 +105,7 @@ export default function ReportsScreen() {
           <DateTimeField label="To" value={to} onChange={setTo} style={wide ? { flex: 1 } : null} />
         </View>
       )}
+      </View>
 
       {!!err && <Text style={{ color: C.warn, marginBottom: 10 }}>{err}</Text>}
       {busy && !data && <ActivityIndicator color={C.btn} style={{ marginVertical: 20 }} />}
@@ -141,13 +144,17 @@ export default function ReportsScreen() {
             );
           })}
           {data.notes.map(n => <Text key={n} style={st.note}>{n}</Text>)}
-          <View style={[s.row, { marginTop: 12 }]}>
-            <Btn title="Print / Save PDF" onPress={doPrint} style={{ flex: 1, marginRight: 8 }} />
-            <Btn title="Download Excel" kind="ghost" onPress={doCsv} style={{ flex: 1 }} />
-          </View>
         </View>
       )}
     </ScrollView>
+    {/* Print / Save PDF and Download Excel fixed at the bottom, do not scroll (Yamuna, 2026-12-16) */}
+    {!!data && (
+      <View style={st.actionBar}>
+        <Btn title="Print / Save PDF" onPress={doPrint} style={{ flex: 1, marginRight: 8 }} />
+        <Btn title="Download Excel" kind="ghost" onPress={doCsv} style={{ flex: 1 }} />
+      </View>
+    )}
+    </View>
   );
 }
 
@@ -479,6 +486,9 @@ function ReportTable({ t }) {
 }
 
 const st = StyleSheet.create({
+  actionBar: { flexDirection: 'row', paddingHorizontal: 13, paddingTop: 10, paddingBottom: 12, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: C.line },
+  controls: { paddingTop: 14, paddingHorizontal: 14, paddingBottom: 4, borderWidth: 1, borderColor: C.line, borderRadius: 15, backgroundColor: '#fff', marginBottom: 13,
+    shadowColor: C.ink, shadowOpacity: 0.04, shadowRadius: 11, shadowOffset: { width: 0, height: 7 }, elevation: 1 },
   secBox: { marginHorizontal: 8, marginBottom: 10, borderWidth: 1, borderColor: G.line, borderRadius: 8, overflow: 'hidden', backgroundColor: '#fff' },
   secHead: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#E2F1EB', paddingHorizontal: 10, paddingVertical: 10 },
   secArrow: { width: 20, color: '#0E5A3C', fontSize: 15, fontWeight: '700' },

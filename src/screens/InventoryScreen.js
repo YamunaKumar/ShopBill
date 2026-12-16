@@ -1,6 +1,6 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { FlatList, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, Alert, useWindowDimensions } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { db, findPhoneByImei, findProductByEan, hsnForType, phoneAddedText, upsertProduct } from '../db';
 import { fmtDate, parseDate } from '../dt';
 import { INCH_OPTIONS, catLabel, isUnit, itemTypeOf, validEan } from '../catalog';
@@ -19,6 +19,8 @@ import { useSubPageBack } from '../SubPageBack';
 import FontIcon from '../FontIcon';
 import StockItemPopup, { P } from '../StockItemPopup';
 import StockEditPopup from '../StockEditPopup';
+import Calendar, { CalendarIcon } from '../Calendar';
+import { fm } from '../FormUI';
 import { Btn, Card, Chip, DateTimeField, Dropdown, Field, ScanIconButton, Segmented, cleanAmount, s, C, ClearX, titleCase } from '../ui';
 
 const blank = { ean: '', name: '', brand: '', color: '', inch: '', ram: '', storage: '', mrp: '', hsn: '8517', gst_rate: '18', imei: '', imei2: '', serial: '', cost: '', price: '', qty: '1' };
@@ -74,6 +76,7 @@ export default function InventoryScreen({ route }) {
   const [editKey, setEditKey] = useState(null); // the Stock item EDIT popup (design 2026-12-16), opened by the pencil // the Stock item popup (design 2026-12-16): { key, vkey } or null
   const [expanded, setExpanded] = useState(null); // product cards opened: { key: true }; null = only the first
   const [q, setQ] = useState('');
+  const [calOpen, setCalOpen] = useState(false); // the purchase date calendar on the add / edit form
   const [formOpen, setFormOpen] = useState(false); // the add / edit form instead of the list
   const [sort, setSort] = useState('latest');
 
@@ -136,6 +139,9 @@ export default function InventoryScreen({ route }) {
     setFormOpen(true);
   }, []);
   const closeForm = () => { clearForm(); setFormOpen(false); };
+  // top bar title: "Add New Stock." / "Edit Item." while the form is open, "Stock." otherwise (App.js stockOptions)
+  const navigation = useNavigation();
+  useLayoutEffect(() => { navigation.setParams({ formTitle: formOpen ? (editId ? 'Edit Item' : 'Add New Stock') : undefined }); }, [formOpen, editId, navigation]);
   useSubPageBack(formOpen, closeForm); // "‹ Back" at the top left while the add / edit form is open
   // the + at the top right (App.js) sets the "add" parameter: open a blank form
   const addAt = route && route.params && route.params.add;
@@ -284,7 +290,7 @@ export default function InventoryScreen({ route }) {
         setF({ ...blank, name: f.name, brand: f.brand, color: f.color, inch: f.inch, ram: f.ram, storage: f.storage, mrp: f.mrp, hsn: f.hsn, gst_rate: f.gst_rate });
         setRaw(''); setPdate(fmtDate());
         load();
-        Alert.alert('Added to stock', 'The model details are kept for the next unit. Tap "Back to stock" when you are done.');
+        Alert.alert('Added to stock', 'The model details are kept for the next unit. Tap "‹ Back" when you are done.');
       }
     } catch (e) {
       Alert.alert('Could not save item', String(e.message));
@@ -342,117 +348,161 @@ export default function InventoryScreen({ route }) {
 
 
   if (formOpen) {
+    // Add / edit form in the Stock page look (Yamuna, 2026-12-16): canvas background, white cards with the design's
+    // section labels, rounded boxes, pill tabs and chips, Scan buttons in the soft teal, and a dark footer
+    // (Total = qty × selling price + Add to stock). Field order unchanged (Yamuna, 2026-12-12).
+    const narrowF = win.width <= 600;
+    const money = v => `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const qtyN = oneEach ? 1 : Math.max(0, parseInt(f.qty, 10) || 0);
+    const costN = Number(f.cost) || 0, sellN = Number(f.price) || 0;
+    const box = (label, value, onChange, o = {}) => (
+      <View style={[fm.field, o.style]}>
+        <Text style={fm.label}>{titleCase(label)}</Text>
+        <View style={[fm.control, o.locked && { backgroundColor: P.canvas }]}>
+          <TextInput value={value} onChangeText={onChange} editable={!o.locked} accessibilityLabel={label}
+            placeholder={o.placeholder} placeholderTextColor="#8A9A98"
+            keyboardType={o.kb || 'default'} autoCapitalize={o.caps || 'words'} autoCorrect={false}
+            style={[fm.input, o.code && { letterSpacing: 0.6 }, o.locked && { color: P.muted }]} />
+          {!!o.scan && (
+            <TouchableOpacity onPress={o.scan} style={fm.scan} activeOpacity={0.8} accessibilityLabel={`Scan ${label}`}>
+              <FontIcon name="upc-scan" size={15} color={P.dark} center />
+              <Text style={fm.scanText}>Scan</Text>
+            </TouchableOpacity>
+          )}
+          {!!o.cal && (
+            <TouchableOpacity onPress={() => setCalOpen(true)} style={fm.scan} activeOpacity={0.8} accessibilityLabel="Open the calendar">
+              <CalendarIcon color={P.dark} size={18} />
+            </TouchableOpacity>
+          )}
+        </View>
+      </View>
+    );
+    const chips = (list, value, onPick, lab = x => x) => (
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={fm.chips}>
+        {list.map(x => {
+          const on = value === x;
+          return (
+            <TouchableOpacity key={x} onPress={() => onPick(on ? '' : x)} style={[fm.chip, on && fm.chipOn]} activeOpacity={0.8}
+              accessibilityRole="button" accessibilityState={{ selected: on }}>
+              <Text style={[fm.chipText, on && { color: '#fff' }]}>{lab(x)}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+    );
+    const two = (x, y) => <View style={fm.two}>{x}{y}</View>;
     return (
-      <View style={s.screen}>
-        {/* top bar: the form title and Cancel (close without saving) */}
-        <View style={sk.formTop}>
-          <Text style={sk.formTitle}>{editId ? 'Edit Item' : 'Add Stock'}</Text>
-          <TouchableOpacity onPress={closeForm} style={sk.cancelBtn} activeOpacity={0.7} hitSlop={10} accessibilityLabel="Close without saving">
-            <Text style={sk.cancelX}>{'✕'}</Text>
+      <View style={sk.screen}>
+        <ScrollView keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[narrowF ? { padding: 13, paddingBottom: 24 } : { padding: 24, paddingBottom: 28 }, { width: '100%', maxWidth: 760, alignSelf: 'center' }]}>
+          <Text style={fm.section}>SHOP</Text>
+          <View style={fm.card}>
+            <ShopPicker shops={shops} activeId={activeId} shop={formShop} onPick={pickFormShop}
+              label={editId ? 'This item is saved under this shop' : 'New stock is saved under this shop'} />
+            <View style={fm.tabs}>
+              {CATEGORIES.map(c => (
+                <TouchableOpacity key={c.id} onPress={() => switchCat(c.id)} style={[sk.tab, { flex: 1 }, cat === c.id && sk.tabOn]} activeOpacity={0.8}
+                  accessibilityRole="button" accessibilityState={{ selected: cat === c.id }}>
+                  <Text style={[sk.tabText, cat === c.id && { color: '#fff' }]}>{c.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+
+          <Text style={fm.section}>{isPhone ? 'PHONE DETAILS' : cat === 'tv' ? 'TV DETAILS' : 'ITEM DETAILS'}</Text>
+          <View style={fm.card}>
+            {isPhone ? (
+              <TouchableOpacity onPress={() => setOcr('all')} style={fm.scanLabel} activeOpacity={0.85} accessibilityRole="button">
+                <FontIcon name="upc-scan" size={18} color={P.dark} center />
+                <Text style={fm.scanLabelText}>Scan box label (auto-fill)</Text>
+              </TouchableOpacity>
+            ) : cat === 'tv' ? null : (
+              <View style={fm.field}>
+                <Text style={fm.label}>Accessory Type</Text>
+                <SubcatChips value={sub} onSelect={x => { setSub(x); if (!editId) applyType('accessory', x); }} />
+              </View>
+            )}
+            {isPhone ? (
+              <>
+                {box('IMEI 1', f.imei, set('imei'), { kb: 'number-pad', caps: 'none', code: true, scan: () => setOcr('imei') })}
+                {box('IMEI 2 (Dual SIM)', f.imei2, set('imei2'), { kb: 'number-pad', caps: 'none', code: true, scan: () => setOcr('imei2') })}
+              </>
+            ) : cat === 'tv' ? box('Serial No (optional)', f.serial, set('serial'), { caps: 'characters', code: true, scan: () => setOcr('serial') }) : null}
+            {cat === 'tv' ? (
+              <>
+                {two(box('Brand', f.brand, set('brand'), { style: { flex: 1 } }),
+                  box('Inch', f.inch, v => set('inch')(v.replace(/[^\d.]/g, '')), { kb: 'number-pad', style: { flex: 1 } }))}
+                {chips(INCH_OPTIONS, f.inch, x => setF({ ...f, inch: x }), x => `${x} Inch`)}
+                {box('Model', f.name, set('name'))}
+                {box('Purchase Date', pdate, setPdate, { caps: 'none', placeholder: 'YYYY-MM-DD', cal: true })}
+              </>
+            ) : (
+              <>
+                {two(box('Brand', f.brand, set('brand'), { style: { flex: 1 } }),
+                  box(isUnit(cat) ? 'Model' : 'Item Name', f.name, set('name'), { style: { flex: 1 } }))}
+                {two(box('Colour', f.color, set('color'), { style: { flex: 1 } }),
+                  box('Purchase Date', pdate, setPdate, { caps: 'none', placeholder: 'YYYY-MM-DD', cal: true, style: { flex: 1 } }))}
+              </>
+            )}
+            {isPhone && (
+              <>
+                <View style={fm.field}>
+                  {box('Memory (Storage)', f.storage, set('storage'), { placeholder: 'e.g. 128 GB', caps: 'characters' })}
+                  {chips(STORAGE_OPTIONS, f.storage, x => setF({ ...f, storage: x }))}
+                </View>
+                <View style={fm.field}>
+                  {box('RAM', f.ram, set('ram'), { placeholder: 'e.g. 8 GB', caps: 'characters' })}
+                  {chips(RAM_OPTIONS, f.ram, x => setF({ ...f, ram: x }))}
+                </View>
+                {box('Serial No', f.serial, set('serial'), { caps: 'characters', code: true, scan: () => setOcr('serial') })}
+              </>
+            )}
+          </View>
+
+          <Text style={fm.section}>PRICING</Text>
+          <View style={fm.card}>
+            {/* HSN and GST % are not shown: both follow the item type and are still saved for the invoice;
+                the GST % can be changed per item in New bill */}
+            {two(box('Purchase Price', f.cost, v => set('cost')(cleanAmount(v)), { kb: 'decimal-pad', caps: 'none', placeholder: '₹ 0', style: { flex: 1 } }),
+              box('Selling Price (With GST)', f.price, v => set('price')(cleanAmount(v)), { kb: 'decimal-pad', caps: 'none', placeholder: '₹ 0', style: { flex: 1 } }))}
+            {oneEach ? (
+              <View style={fm.qtyRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={fm.qtyLabel}>Quantity</Text>
+                  <Text style={fm.qtyHint}>{cat === 'tv' ? '1 per serial no' : '1 per IMEI'}</Text>
+                </View>
+                <View style={fm.locked}><FontIcon name="lock" size={13} color={P.muted} center /><Text style={fm.lockedText}>1</Text></View>
+              </View>
+            ) : (
+              <View style={fm.qtyRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={fm.qtyLabel}>Quantity</Text>
+                  <Text style={fm.qtyHint}>units to add</Text>
+                </View>
+                <TouchableOpacity onPress={() => set('qty')(String(Math.max(1, qtyN - 1)))} style={fm.step} accessibilityLabel="One less">
+                  <Text style={fm.stepText}>{'−'}</Text>
+                </TouchableOpacity>
+                <TextInput value={f.qty} onChangeText={v => set('qty')(v.replace(/\D/g, ''))} keyboardType="number-pad" accessibilityLabel="Quantity"
+                  style={fm.qtyInput} />
+                <TouchableOpacity onPress={() => set('qty')(String(qtyN + 1))} style={fm.step} accessibilityLabel="One more">
+                  <Text style={fm.stepText}>+</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        </ScrollView>
+        {/* fixed dark footer: total of what is being added + the save button */}
+        <View style={fm.footer}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={fm.totalLabel}>Total Gross Price</Text>
+            <Text style={fm.totalValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{money(qtyN * sellN)}</Text>
+            <Text style={fm.totalHint}>{qtyN} × {money(sellN)}</Text>
+          </View>
+          <TouchableOpacity onPress={save} style={fm.save} activeOpacity={0.85} accessibilityRole="button">
+            <Text style={fm.saveText}>{editId ? 'Save changes' : 'Add to stock'}</Text>
           </TouchableOpacity>
         </View>
-        <ScrollView keyboardShouldPersistTaps="handled">
-            <ShopPicker shops={shops} activeId={activeId} shop={formShop} onPick={pickFormShop}
-              label={editId ? 'Shop (this item is saved under this shop)' : 'Shop (new stock is saved under this shop)'} />
-            <Card style={editId ? { borderColor: C.main, borderWidth: 2 } : null}>
-              {!!editId && <Text style={{ color: C.main, marginBottom: 8 }}>Editing an existing item. Tap Cancel to go back without saving.</Text>}
-              <Segmented value={cat} options={CATEGORIES} onSelect={switchCat} />
-              {isPhone ? (
-                <View>
-                  <Btn title="Scan box label (auto-fill)" kind="ghost" onPress={() => setOcr('all')} style={{ marginBottom: 10 }} />
-                </View>
-              ) : cat === 'tv' ? null : (
-                <View>
-                  <Text style={s.label}>Accessory Type</Text>
-                  <SubcatChips value={sub} onSelect={x => { setSub(x); if (!editId) applyType('accessory', x); }} />
-                </View>
-              )}
-              {/* Field order (Yamuna, 2026-12-12): IMEI 1, IMEI 2, Brand | Model, Colour | Purchase date, Memory, RAM, Serial no,
-                  Purchase date, prices, Qty. TVs: serial no first; accessories: no IMEI / serial. Scan = photo, that value only */}
-              {isPhone ? (
-                <>
-                  <View style={s.row}>
-                    <Field style={{ flex: 1, marginRight: 8 }} label="IMEI 1" value={f.imei} onChangeText={set('imei')} keyboardType="number-pad" />
-                    <Btn title="Scan" kind="ghost" onPress={() => setOcr('imei')} style={{ marginTop: 8 }} />
-                  </View>
-                  <View style={s.row}>
-                    <Field style={{ flex: 1, marginRight: 8 }} label="IMEI 2 (dual SIM)" value={f.imei2} onChangeText={set('imei2')} keyboardType="number-pad" />
-                    <Btn title="Scan" kind="ghost" onPress={() => setOcr('imei2')} style={{ marginTop: 8 }} />
-                  </View>
-                </>
-              ) : cat === 'tv' ? (
-                <View style={s.row}>
-                  <Field style={{ flex: 1, marginRight: 8 }} label="Serial No (optional)" value={f.serial} onChangeText={set('serial')} autoCapitalize="characters" />
-                  <Btn title="Scan" kind="ghost" onPress={() => setOcr('serial')} style={{ marginTop: 8 }} />
-                </View>
-              ) : null /* accessories: no EAN and no serial number box */}
-              {cat === 'tv' ? (
-                <>
-                  <View style={s.row}>
-                    <Field style={{ flex: 1, marginRight: 8 }} label="Brand" value={f.brand} onChangeText={set('brand')} />
-                    <Field style={{ flex: 1 }} label="Inch" value={f.inch} onChangeText={v => set('inch')(v.replace(/[^\d.]/g, ''))} keyboardType="number-pad" />
-                  </View>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
-                    {INCH_OPTIONS.map(x => <Chip key={x} title={`${x} Inch`} on={f.inch === x} onPress={() => setF({ ...f, inch: x })} />)}
-                  </ScrollView>
-                </>
-              ) : (
-                // Brand and Model in one row, Colour and Purchase date in the next (Yamuna, 2026-12-12)
-                <View style={s.row}>
-                  <Field style={{ flex: 1, marginRight: 8 }} label="Brand" value={f.brand} onChangeText={set('brand')} />
-                  <Field style={{ flex: 1 }} label={isUnit(cat) ? 'Model' : 'Item name'} value={f.name} onChangeText={set('name')} />
-                </View>
-              )}
-              {cat === 'tv' ? (
-                <>
-                  <Field label="Model" value={f.name} onChangeText={set('name')} />
-                  <DateTimeField dateOnly label="Purchase Date" value={pdate} onChange={setPdate} />
-                </>
-              ) : (
-                <View style={[s.row, { alignItems: 'flex-start' }]}>
-                  <Field style={{ flex: 1, marginRight: 8 }} label="Color" value={f.color} onChangeText={set('color')} />
-                  <DateTimeField dateOnly style={{ flex: 1, minWidth: 0 }} label="Purchase Date" value={pdate} onChange={setPdate} />
-                </View>
-              )}
-              {isPhone && (
-                <View>
-                  <Field label="Memory (storage)" value={f.storage} onChangeText={set('storage')} placeholder="e.g. 128 GB" style={{ marginBottom: 6 }} />
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
-                    {STORAGE_OPTIONS.map(r => (
-                      <Chip key={r} title={r} on={f.storage === r} onPress={() => setF({ ...f, storage: f.storage === r ? '' : r })} />
-                    ))}
-                  </ScrollView>
-                  <Field label="RAM" value={f.ram} onChangeText={set('ram')} placeholder="e.g. 8 GB" style={{ marginBottom: 6 }} />
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10 }}>
-                    {RAM_OPTIONS.map(r => (
-                      <Chip key={r} title={r} on={f.ram === r} onPress={() => setF({ ...f, ram: f.ram === r ? '' : r })} />
-                    ))}
-                  </ScrollView>
-                  <View style={s.row}>
-                    <Field style={{ flex: 1, marginRight: 8 }} label="Serial No" value={f.serial} onChangeText={set('serial')} autoCapitalize="characters" />
-                    <Btn title="Scan" kind="ghost" onPress={() => setOcr('serial')} style={{ marginTop: 8 }} />
-                  </View>
-                </View>
-              )}
-              <View style={s.row}>
-                <Field style={{ flex: 1, marginRight: 8 }} label="Purchase Price" value={f.cost} onChangeText={v => set('cost')(cleanAmount(v))} keyboardType="decimal-pad" />
-                <Field style={{ flex: 1 }} label="Selling Price (with GST)" value={f.price} onChangeText={v => set('price')(cleanAmount(v))} keyboardType="decimal-pad" />
-              </View>
-              <View style={s.row}>
-                {/* HSN and GST % are not shown: both are set by the item type (phone, headset ...) and still saved for the invoice;
-                    the GST % can be changed per item in New bill (✎) */}
-                {oneEach
-                  ? <Field style={{ flex: 1 }} label={cat === 'tv' ? 'Qty (1 per serial no)' : 'Qty'} value="1" editable={false} />
-                  : <Field style={{ flex: 1 }} label="Qty" value={f.qty} onChangeText={v => set('qty')(v.replace(/\D/g, ''))} keyboardType="number-pad" />}
-              </View>
-              <View style={s.row}>
-                <Btn title={editId ? 'Save changes' : 'Add to stock'} onPress={save} style={{ flex: 2, marginRight: 8 }} />
-                <Btn title={editId ? 'Cancel' : 'Back to stock'} kind="ghost" onPress={closeForm} style={{ flex: 1 }} />
-              </View>
-            </Card>
-
-          <View style={{ height: 30 }} />
-        </ScrollView>
+        <Calendar visible={calOpen} dateOnly value={pdate} onPick={v => { setCalOpen(false); setPdate(v); }} onClose={() => setCalOpen(false)} />
         <Scanner visible={!!scan} want={scan} onClose={() => setScan(null)} hint={HINTS[scan]} accept={accept} onScan={onScanned} />
         <OcrScanner visible={!!ocr} only={ocr === 'search' ? SEARCH_FIELDS : ocr && ocr !== 'all' ? [ocr] : null} anyOne={ocr === 'search'} noEdit={ocr === 'search'} onClose={() => setOcr(null)} onResult={onOcr} />
       </View>
@@ -492,6 +542,13 @@ export default function InventoryScreen({ route }) {
       <Text style={sk.headCopy}>A clear view of what's on your shelf.</Text>
     </View>
   );
+  // "+ Add New Stock" across the whole width at the top of the page (Yamuna, 2026-12-16; was a + after the search box)
+  const addBtn = (
+    <TouchableOpacity onPress={openNew} style={sk.addNew} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Add new stock">
+      <FontIcon name="plus" size={20} color="#fff" center />
+      <Text style={sk.addNewText}>Add New Stock</Text>
+    </TouchableOpacity>
+  );
   const tab = (title, id) => (
     <TouchableOpacity key={id} onPress={() => setShow(id)} style={[sk.tab, show === id && sk.tabOn, narrow && { paddingHorizontal: 12, minHeight: 34 }]}
       activeOpacity={0.8} accessibilityRole="button" accessibilityState={{ selected: show === id }}>
@@ -520,9 +577,6 @@ export default function InventoryScreen({ route }) {
             <ClearX value={q} onClear={setQ} />
             <ScanIconButton onPress={() => setOcr('search')} />
           </View>
-          <TouchableOpacity onPress={openNew} style={sk.searchAdd} accessibilityLabel="Add item" activeOpacity={0.85}>
-            <FontIcon name="plus" size={22} color="#fff" center />
-          </TouchableOpacity>
         </View>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 6 }}>
@@ -727,6 +781,7 @@ export default function InventoryScreen({ route }) {
           {heading}
           <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
             <View style={{ flex: 1, minWidth: 0 }}>
+              {addBtn}
               {controls}
               <View style={{ marginTop: 16 }}>{products.length ? products.map(renderProduct) : empty}</View>
             </View>
@@ -742,7 +797,7 @@ export default function InventoryScreen({ route }) {
     <View style={sk.screen}>
       <FlatList ref={listRef} data={products} keyExtractor={g => g.key} keyboardShouldPersistTaps="handled" contentContainerStyle={pad}
         extraData={[expanded, show, shopSel]}
-        ListHeaderComponent={<View style={{ marginBottom: narrow ? 12 : 16 }}>{heading}{controls}</View>}
+        ListHeaderComponent={<View style={{ marginBottom: narrow ? 12 : 16 }}>{heading}{addBtn}{controls}</View>}
         ListEmptyComponent={empty}
         renderItem={({ item: g, index: n }) => renderProduct(g, n)} />
       {totalBar}
@@ -760,7 +815,9 @@ const sk = StyleSheet.create({
     shadowColor: P.ink, shadowOpacity: 0.04, shadowRadius: 11, shadowOffset: { width: 0, height: 7 }, elevation: 1 },
   fLabel: { color: P.ink, fontSize: 12, fontWeight: '700', marginBottom: 7 },
   search: { flexDirection: 'row', alignItems: 'center', minHeight: 43, borderWidth: 1, borderColor: P.line, borderRadius: 9, paddingLeft: 13, marginBottom: 10 },
-  searchAdd: { width: 43, height: 43, borderRadius: 9, backgroundColor: P.primary, alignItems: 'center', justifyContent: 'center', marginLeft: 8, elevation: 2 },
+  addNew: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 50, borderRadius: 12, backgroundColor: P.primary, marginBottom: 14,
+    shadowColor: P.ink, shadowOpacity: 0.08, shadowRadius: 10, shadowOffset: { width: 0, height: 5 }, elevation: 2 },
+  addNewText: { color: '#fff', fontSize: 16, fontWeight: '800', marginLeft: 8 },
   searchInput: { flex: 1, minWidth: 0, fontSize: 14, color: P.ink, paddingVertical: 9, marginLeft: 10 },
   tab: { minHeight: 35, paddingHorizontal: 14, borderWidth: 1, borderColor: P.line, borderRadius: 999, backgroundColor: P.surface, alignItems: 'center', justifyContent: 'center' },
   tabOn: { borderColor: P.primary, backgroundColor: P.primary },
@@ -822,3 +879,4 @@ const sk = StyleSheet.create({
   cancelBtn: { paddingHorizontal: 10, paddingVertical: 4 },
   cancelX: { color: C.btn, fontSize: 24, fontWeight: '800' },
 });
+

@@ -9,6 +9,7 @@ import { catLabel, isUnit, isUnitItem } from '../catalog';
 import { TrashIcon } from '../ImportGroup';
 import ItemInfo from '../ItemInfo';
 import { ClearX, cleanAmount, C, titleCase } from '../ui';
+const WARN = '#B3261E'; // New Bill keeps its red from before 2026-12-16 (Yamuna: do not change New Bill)
 import { logAct } from '../activityLog';
 import { fmtDate, fmtShowDate, parseDate } from '../dt';
 import Calendar from '../Calendar';
@@ -216,7 +217,7 @@ export default function BillingScreen() {
         </View>
       )}
       <View style={{ flex: width > 1050 || (width <= 800 && !phone) ? 0.9 : undefined, minWidth: phone ? undefined : 230 }}>
-        <ShopPicker shops={shops} activeId={activeId} shop={shop} onPick={pick} label="Select shop" />
+        <ShopPicker shops={shops} activeId={activeId} shop={shop} onPick={pick} label="Select shop" classic />
       </View>
     </View>
   );
@@ -294,7 +295,7 @@ export default function BillingScreen() {
                 {!l.inv.imei && !!l.inv.serial && <Text style={st.mute}>{l.inv.category === 'tv' ? 'TV · ' : ''}S/N {l.inv.serial}</Text>}
               </TouchableOpacity>
               <TouchableOpacity onPress={() => removeLine(i)} accessibilityLabel="Delete this item" hitSlop={10} style={{ paddingLeft: 10 }}>
-                <TrashIcon color={C.warn} size={20} />
+                <TrashIcon color={WARN} size={20} />
               </TouchableOpacity>
             </View>
             <View style={st.lineFoot}>
@@ -376,7 +377,7 @@ export default function BillingScreen() {
           {/* the shop and, under it, its GSTIN (Yamuna, 2026-12-15) */}
           <View style={{ flex: 1, marginLeft: 7, justifyContent: 'center' }}>
             <Text style={[st.sumShopT, { marginLeft: 0, flex: 0 }]} numberOfLines={1}>{shop.name}</Text>
-            <Text style={[st.sumGstin, !shop.gstin && { color: C.warn }]} numberOfLines={1}>{shop.gstin ? `GSTIN ${shop.gstin}` : 'GSTIN not set'}</Text>
+            <Text style={[st.sumGstin, !shop.gstin && { color: WARN }]} numberOfLines={1}>{shop.gstin ? `GSTIN ${shop.gstin}` : 'GSTIN not set'}</Text>
           </View>
           {/* the bill date (today: the bill is saved with today's date) at the right of the shop (Yamuna, 2026-12-15) */}
           {/* editable always (Yamuna, 2026-12-15): tap = calendar; the bill and its number's FY take this date */}
@@ -739,7 +740,7 @@ const st = StyleSheet.create({
   pillOn: { borderColor: B.primary, backgroundColor: B.soft },
   pillT: { color: B.muted, fontSize: 12 },
   chipWrap: { paddingTop: 8, paddingRight: 8 },   // room for the red x at the top right corner
-  chipX: { position: 'absolute', top: 0, right: 0, width: 18, height: 18, borderRadius: 9, backgroundColor: C.warn, alignItems: 'center', justifyContent: 'center' },
+  chipX: { position: 'absolute', top: 0, right: 0, width: 18, height: 18, borderRadius: 9, backgroundColor: WARN, alignItems: 'center', justifyContent: 'center' },
   ownBox: { flexDirection: 'row', alignItems: 'center', paddingVertical: 0, height: 31, paddingLeft: 6 },
   ownInput: { width: 44, height: '100%', paddingVertical: 0, paddingHorizontal: 2, textAlign: 'right', color: B.ink, fontSize: 12, fontWeight: '700' },
   sumLines: { paddingVertical: 17, gap: 13 },
